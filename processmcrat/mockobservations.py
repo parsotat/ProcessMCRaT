@@ -14,6 +14,7 @@ from astropy.stats import bayesian_blocks
 from astropy import units as unit
 from astropy.units import UnitsError
 from astropy.modeling import InputParameterError
+from astropy.cosmology import Planck18, FlatLambdaCDM
 
 from .mclib import *
 
@@ -90,8 +91,8 @@ class Instrument(object):
 
 
 class MockObservation(object):
-    def __init__(self, theta_observer, acceptancetheta_observer, r_observer, frames_per_sec, hydrosim_dim=2, \
-                 phi_observer=0, acceptancephi_observer=0, mcratsimload_obj=None, id=None, directory=None):
+    def __init__(self, theta_observer, acceptancetheta_observer, r_observer, frames_per_sec, hydrosim_dim=2,
+                 phi_observer=0, acceptancephi_observer=0, mcratsimload_obj=None, id=None, directory=None, z=0.0, cosmology=Planck18):
         """
         Creates a mock observation for a loaded MCRaT data frame where the user specified information related to the
         location of the observer with respect to the jet axis, the size of the angle bin in which the observer will
@@ -138,6 +139,8 @@ class MockObservation(object):
         self.hydrosim_dim = hydrosim_dim
         self.is_instrument_loaded = False
         self.is_set_spectral_fit_parameters = False
+
+        self.set_cosmology(z, cosmology)
 
         if mcratsimload_obj is not None:
             self.read_stokes = mcratsimload_obj.read_stokes
@@ -255,6 +258,153 @@ class MockObservation(object):
         else:
             obs_id = self.create_obs_id(id)
             self.read_event_file(obs_id, directory=directory)
+
+    def set_cosmology(self, z, cosmology=Planck18):
+        """Set or update cosmology post-init."""
+        self.z = z
+        self.cosmology = cosmology
+        self._update_cosmology_factors()
+
+    def _update_cosmology_factors(self):
+        """Cache commonly-used cosmology scalars to avoid repeated astropy calls."""
+        self._one_plus_z = 1.0 + float(self.z)
+        if self.z > 0:
+            # D_L used for energy flux conversions
+            self._dl = self.cosmology.luminosity_distance(self.z).to(unit.cm)
+            self._inv_fourpi_dl2 = 1.0 / (4.0 * np.pi * (self._dl.value ** 2))
+
+            # D_M used for number flux conversions (geometric area without the (1+z) energy factor)
+            self._dm = self.cosmology.comoving_transverse_distance(self.z).to(unit.cm)
+            self._inv_fourpi_dm2 = 1.0 / (4.0 * np.pi * (self._dm.value ** 2))
+        else:
+            self._dl = None
+            self._dm = None
+            self._inv_fourpi_dl2 = None
+            self._inv_fourpi_dm2 = None
+
+    def _validate_frame_output(self, frame, output):
+        frame = str(frame).lower()
+        output = str(output).lower()
+        if frame not in ('source', 'observer'):
+            raise ValueError("frame must be 'source' or 'observer'.")
+        if output not in ('iso', 'flux'):
+            raise ValueError("output must be 'iso' or 'flux'.")
+        if (frame == 'observer' or output == 'flux') and self.z <= 0:
+            raise ValueError("z must be > 0 to use frame='observer' or output='flux'.")
+        if output == 'flux' and self.cosmology is None:
+            raise ValueError("cosmology must be provided when output='flux'.")
+        return frame, output
+
+    def _time_to_source(self, t, frame):
+        """Convert a scalar/array time from requested frame to source frame."""
+        if frame == 'observer':
+            return np.asarray(t) / self._one_plus_z
+        return np.asarray(t)
+
+    def _time_to_observer(self, t, frame):
+        """Convert a scalar/array time from source frame to requested frame."""
+        if frame == 'observer':
+            return np.asarray(t) * self._one_plus_z
+        return np.asarray(t)
+
+    def _energy_range_to_source(self, energy_range, frame):
+        """
+        Convert an energy range [Emin, Emax] from requested frame to source frame.
+
+        Notes
+        -----
+        - Only meaningful for lab-frame photon energies (calc_comv=False).
+        - If `frame='observer'`, an observed band [Emin_obs, Emax_obs] corresponds to
+          emitted [Emin_obs*(1+z), Emax_obs*(1+z)].
+        """
+        if energy_range is None:
+            return None
+        energy_range = np.asarray(energy_range, dtype=float)
+        if frame == 'observer':
+            return energy_range * self._one_plus_z
+        return energy_range
+
+    def _energy_bins_to_source(self, energy_bins, frame):
+        """Convert custom energy bin edges from requested frame to source frame."""
+        if energy_bins is None:
+            return None
+        if frame == 'observer':
+            return energy_bins * self._one_plus_z
+        return energy_bins
+
+    def _energy_to_observer_axis(self, energy_vals, frame):
+        """Convert energy axis values from source to requested frame."""
+        if frame == 'observer':
+            return np.asarray(energy_vals) / self._one_plus_z
+        return np.asarray(energy_vals)
+
+    def _cosmo_energy_flux_scale(self):
+        """
+        Scale factor for converting isotropic-equivalent energy luminosity to observed energy flux.
+
+        Returns
+        -------
+        float
+            Multiply an isotropic-equivalent luminosity-like quantity (erg/s) by this to get
+            a flux-like quantity (erg/s/cm^2).
+        """
+        return self._inv_fourpi_dl2
+
+    def _cosmo_photon_rate_scale(self):
+        """
+        Scale factor for converting isotropic-equivalent photon rate to observed photon flux rate.
+
+        Convention implemented:
+        - photon arrival rate is time-dilated by (1+z)
+        - geometric area uses comoving transverse distance D_M
+
+        Ndot_obs = Ndot_iso / (4π D_M^2 (1+z))
+
+        Returns
+        -------
+        float
+            Multiply a photon-rate-like quantity (counts/s) by this to get counts/s/cm^2.
+        """
+        return self._inv_fourpi_dm2 / self._one_plus_z
+
+    def _cosmo_photon_spectrum_scale(self):
+        """
+        Scale factor for converting isotropic-equivalent photon spectrum (counts/s/keV) to observed.
+
+        Convention implemented:
+        - For dN/(dt dE), the dt and dE redshift factors cancel when converting to observer variables.
+        - geometric area uses comoving transverse distance D_M
+
+        (dN/dt/dE)_obs = (dN/dt/dE)_iso / (4π D_M^2)
+
+        Returns
+        -------
+        float
+            Multiply a photon-spectrum-like quantity (counts/s/keV) by this to get counts/s/keV/cm^2.
+        """
+        return self._inv_fourpi_dm2
+
+    def _cosmo_energy_spectrum_density_scale(self, frame):
+        """
+        Scale factor for converting isotropic-equivalent energy spectrum density to observed flux density.
+
+        If you have L_E (erg/s/keV) vs emitted energy E_emit, then the usual observer-frame flux
+        density F_Eobs obeys a (1+z) factor because dE transforms.
+
+        For 'observer' frame outputs, apply:
+            F_Eobs(E_obs) = L_Eemit(E_emit=(1+z)E_obs) / (4π D_L^2 * (1+z))
+
+        For 'source' frame outputs with output='flux', no extra (1+z) is applied because the axis
+        is not being transformed to observer energy.
+
+        Returns
+        -------
+        float
+            Multiply L_E by this factor to get F_E in the requested frame.
+        """
+        if frame == 'observer':
+            return self._inv_fourpi_dl2 / self._one_plus_z
+        return self._inv_fourpi_dl2
 
     def create_obs_id(self, id):
         """
@@ -609,7 +759,7 @@ class MockObservation(object):
     @unit.quantity_input(energy_range=['energy', 'length'])
     def lightcurve(self, time_start=0, time_end=0, dt=0, time_array=None, lc_unit=unit.erg / unit.s, photon_type=None, \
                    energy_range=None, variable_t_bins=False, fit_spectrum=False,
-                   spectral_sample_num=1e4):
+                   spectral_sample_num=1e4, apply_cosmology=True):
         """
         Calculates the light curve and other time resolved parameters such as polarization and time resolved spectral fits.
         The energy range used to calculate the light curve is also used to calculate the time-resolved polarization degrees
@@ -662,6 +812,9 @@ class MockObservation(object):
             else:
                 energy_unit=energy_range.unit
                 energy_range=energy_range.value
+
+        if energy_range is not None and  apply_cosmology and self.redshift > 0:
+
 
 
         if variable_t_bins:
