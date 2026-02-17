@@ -17,3 +17,4 @@ ProcessMCRaT.egg-info/
 build/
 dist/
 processmcrat/.idea/*
+.idea/
