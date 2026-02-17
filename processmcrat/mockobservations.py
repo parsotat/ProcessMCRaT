@@ -650,7 +650,7 @@ class MockObservation(object):
 
     def _time_iterator(self, times, lc_unit, photon_type=None, energy_range=None, energy_unit=unit.keV,
                        fit_spectrum=False, spectrum_energy_range=[10**-7, 10**5], \
-                       spectrum_delta_energy=1.25, spectrum_energy_unit=unit.keV, spectral_sample_num=1e3):
+                       spectrum_delta_energy=1.25, spectrum_energy_unit=unit.keV, spectral_sample_num=1e3, frame='source', output='iso'):
         """
         Function to iterate over time bin edges to calculate various parameters of interest as a function of time. The
         time resolved polarization are based on the same cuts used to calculate the light curve.
@@ -670,8 +670,17 @@ class MockObservation(object):
         :param spectrum_energy_unit: The astropy unit denoting the units of the energy range bin edges
         :param spectral_sample_num: The number of bootstrap samples that should be taken to determine errors on the
             fitted spectral parameters
+        :param frame: {'source','observer'}
+            Interpretation of time and energy selections.
+        :param output: {'iso','flux'}
+            'iso' produces isotropic-equivalent output.
+            'flux' returns flux-like values per cm^2 (requires z>0).
         :return: numpy arrays for the various mock observable quantities of interest.
         """
+
+        frame, output = self._validate_frame_output(frame, output)
+
+        times = np.asarray(times, dtype=float)
 
         pol_deg = np.empty(times.size) * np.nan
         pol_angle = np.empty(times.size) * np.nan
@@ -690,43 +699,87 @@ class MockObservation(object):
 
         for i in range(times.size - 1):
             # apply various constraints
-            idx = self._select_photons([times[i], times[i + 1]], photon_type=photon_type, energy_range=energy_range,
-                                       energy_unit=energy_unit)
-            if idx[0].size > 0:
-                if lc_unit == unit.erg / unit.s:
-                    lc[i] = np.sum(self.detected_photons.weight[idx] * \
-                                   self.detected_photons.get_energies(unit=unit.erg)[idx]) / (times[i + 1] - times[i])
-                elif lc_unit == unit.count / unit.s:
-                    lc[i] = np.sum(self.detected_photons.weight[idx]) / (times[i + 1] - times[i])
-                else:
-                    print('The light curve unit can only be set as erg/s or counts/s currently.')
+            idx = self._select_photons(
+                [times[i], times[i + 1]],
+                photon_type=photon_type,
+                energy_range=energy_range,
+                energy_unit=energy_unit,
+                calc_comv=False,
+                frame=frame
+            )
 
-                # implement same error here as for the spectrum which incl weight variance
-                lc_err[i] =  np.sqrt(np.mean(self.detected_photons.weight[idx]**2)/np.mean(self.detected_photons.weight[idx])**2)\
-                             *lc[i] / np.sqrt(idx[0].size)
+            if idx[0].size > 0:
+                # Compute source-frame bin width (even if frame='observer', selection is done in source times)
+                t_src_edges = self._time_to_source(np.array([times[i], times[i + 1]]), frame)
+                dt_src = (t_src_edges[1] - t_src_edges[0])
+
+                if lc_unit == unit.erg / unit.s:
+                    # Energy is always taken from source photon energies; if frame='observer', the band selection was shifted.
+                    e_src = self.detected_photons.get_energies(unit=unit.erg)[idx]
+                    lc_val_iso = np.sum(self.detected_photons.weight[idx] * e_src) / dt_src
+                elif lc_unit == unit.count / unit.s:
+                    lc_val_iso = np.sum(self.detected_photons.weight[idx]) / dt_src
+                else:
+                    raise UnitsError('The light curve unit can only be set as erg/s or count/s currently.')
+
+                lc_err_iso = (
+                        np.sqrt(np.mean(self.detected_photons.weight[idx] ** 2) / np.mean(
+                            self.detected_photons.weight[idx]) ** 2)
+                        * lc_val_iso / np.sqrt(idx[0].size)
+                )
+
+                lc[i] = lc_val_iso
+                lc_err[i] = lc_err_iso
                 ph_num[i] = idx[0].size
                 num_scatt[i] = np.average(self.detected_photons.scatterings[idx],
                                           weights=self.detected_photons.weight[idx])
+
                 if self.read_stokes:
                     stokes_i[i], stokes_q[i], stokes_u[i], stokes_v[i], pol_deg[i], pol_angle[i], pol_err[i, 0], \
                     pol_err[i, 1] = \
-                        self._calc_polarization(self.detected_photons.s0[idx], self.detected_photons.s1[idx], \
-                                                self.detected_photons.s2[idx], self.detected_photons.s3[idx],
-                                                self.detected_photons.weight[idx])
+                        self._calc_polarization(
+                            self.detected_photons.s0[idx], self.detected_photons.s1[idx],
+                            self.detected_photons.s2[idx], self.detected_photons.s3[idx],
+                            self.detected_photons.weight[idx]
+                        )
 
                 if fit_spectrum:
-                    print('Fitting between times:', times[i], times[i + 1])
-                    spect_dict = self.spectrum(times[i], times[i + 1], spectrum_unit=unit.count / unit.s / unit.keV, \
-                                               energy_range=spectrum_energy_range*spectrum_energy_unit,
-                                               delta_energy=spectrum_delta_energy*spectrum_energy_unit, \
-                                                photon_type=None,
-                                               fit_spectrum=fit_spectrum, \
-                                               sample_num=spectral_sample_num)  # [11:]
-                    fit[i, :] = spect_dict['fit']['alpha'], spect_dict['fit']['beta'], spect_dict['fit'][
-                        'break_energy'].value, spect_dict['fit']['normalization']
-                    fit_error[i, :] = spect_dict['fit_errors']['alpha_errors'], spect_dict['fit_errors']['beta_errors'], \
-                                      spect_dict['fit_errors']['break_energy_errors'].value
-                    model_use[i] = spect_dict['model_use']
+                    # Time-resolved spectra are computed in the same requested frame/output.
+                    spect_dict = self.spectrum(
+                        times[i], times[i + 1],
+                        spectrum_unit=unit.count / unit.s / unit.keV,
+                        energy_range=(spectrum_energy_range * spectrum_energy_unit),
+                        delta_energy=(spectrum_delta_energy * spectrum_energy_unit),
+                        energy_bins=None,
+                        photon_type=None,
+                        fit_spectrum=True,
+                        sample_num=spectral_sample_num,
+                        calc_comv=False,
+                        frame=frame,
+                        output=output
+                    )
+                    fit[i, :] = (
+                        spect_dict['fit']['alpha'],
+                        spect_dict['fit']['beta'],
+                        spect_dict['fit']['break_energy'].to(spectrum_energy_unit).value,
+                        spect_dict['fit']['normalization']
+                    )
+                    fit_error[i, :] = (
+                        spect_dict['fit_errors']['alpha_errors'],
+                        spect_dict['fit_errors']['beta_errors'],
+                        spect_dict['fit_errors']['break_energy_errors'].to(spectrum_energy_unit).value
+                    )
+                    model_use[i] = spect_dict.get('model_use', '')
+
+            # Cosmology conversion to flux if requested
+        if output == 'flux':
+            if lc_unit == unit.erg / unit.s:
+                scale = self._cosmo_energy_flux_scale()
+            else:
+                scale = self._cosmo_photon_rate_scale()
+
+            lc = lc * scale
+            lc_err = lc_err * scale
 
         return lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_error, model_use
 
@@ -749,7 +802,7 @@ class MockObservation(object):
         return factor
 
     def _lightcurve_calc(self, times, lc_unit, photon_type=None, energy_range=None, energy_unit=unit.keV,
-                         fit_spectrum=False, spectral_sample_num=1e4):
+                         fit_spectrum=False, spectral_sample_num=1e4, frame='source', output='iso'):
         """
         Calculates the light curve mock observation including the geometric factor that makes it an isotropic equvalent
         quantity. The associated time-resolved polarization is also calculated in the same energy range specified. While
@@ -768,14 +821,21 @@ class MockObservation(object):
         :param spectrum_energy_range: None or array of energy bin edges for the energy range where the fitting will be done.
         :param spectral_sample_num: The number of bootstrap samples that should be taken to determine errors on the
             fitted spectral parameters
+        :param frame: {'source','observer'}
+            Interpretation of time and energy selections.
+        :param output: {'iso','flux'}
+            'iso' produces isotropic-equivalent output.
+            'flux' returns flux-like values per cm^2 (requires z>0).
+
         :return: numpy arrays for the various mock observable quantities of interest.
         """
 
         lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use = \
             self._time_iterator(times, lc_unit, photon_type=photon_type, energy_range=energy_range,
                                 energy_unit=energy_unit, fit_spectrum=fit_spectrum,
-                                spectral_sample_num=spectral_sample_num)
+                                spectral_sample_num=spectral_sample_num, frame=frame, output=output)
 
+        #apply solid angle correction. Note that the cosmological correction is applied in _time_iterator
         factor = self._solid_angle()
         lc = lc / factor
         lc_err = lc_err / factor
@@ -785,7 +845,7 @@ class MockObservation(object):
     @unit.quantity_input(energy_range=['energy', 'length'])
     def lightcurve(self, time_start=0, time_end=0, dt=0, time_array=None, lc_unit=unit.erg / unit.s, photon_type=None, \
                    energy_range=None, variable_t_bins=False, fit_spectrum=False,
-                   spectral_sample_num=1e4, apply_cosmology=True):
+                   spectral_sample_num=1e4, frame='source', output='iso'):
         """
         Calculates the light curve and other time resolved parameters such as polarization and time resolved spectral fits.
         The energy range used to calculate the light curve is also used to calculate the time-resolved polarization degrees
@@ -818,10 +878,19 @@ class MockObservation(object):
             set_spectral_fit_parameters() method), otherwise an instrument needs to be loaded to change these defaults.
         :param spectral_sample_num: The number of bootstrap samples that should be taken to determine errors on the
             fitted spectral parameters
+         :param frame: {'source','observer'}
+            Interpretation of time and energy selections.
+        :param output: {'iso','flux'}
+            'iso' produces isotropic-equivalent output.
+            'flux' returns flux-like values per cm^2 (requires z>0).
+
         :return: a lightcurve dictionary denoting all the quantities that were able to be calculated. If stokes parameters
             are loaded the dictionary will include polarization quantities automatically. If the user requested that the
             time resolved spectra be fitted then the time-resolved spectra parameters will be included as well.
+            Note: - 'frame', 'output', 'z' are included as well and if frame='observer', 'times' are observer-frame
         """
+
+        frame, output = self._validate_frame_output(frame, output)
 
         if (lc_unit != unit.erg / unit.s) & (lc_unit != unit.count / unit.s):
             raise UnitsError('The light curve unit can only be set as erg/s or counts/s currently.')
@@ -839,19 +908,35 @@ class MockObservation(object):
                 energy_unit=energy_range.unit
                 energy_range=energy_range.value
 
-        if energy_range is not None and  apply_cosmology and self.redshift > 0:
-
-
-
+        # Build time edges in requested frame, then convert to source for computation where needed
         if variable_t_bins:
             if (time_start + time_end + dt == 0) and time_array is not None:
                 test_times = time_array
             else:
                 test_times = np.arange(time_start, time_end, dt)
-            data_init = self._lightcurve_calc(test_times, lc_unit, photon_type=photon_type, energy_range=energy_range,
-                                              energy_unit=energy_unit)
-            times = bayesian_blocks(test_times[~np.isnan(data_init[1])], data_init[0][~np.isnan(data_init[1])],
-                                    sigma=data_init[1][~np.isnan(data_init[1])], fitness='measures')
+
+            test_times = self._time_to_source(test_times, frame)
+
+            data_init = self._lightcurve_calc(
+                test_times, lc_unit,
+                photon_type=photon_type,
+                energy_range=energy_range,
+                energy_unit=energy_unit,
+                fit_spectrum=False,
+                spectral_sample_num=spectral_sample_num,
+                frame=frame,
+                output=output
+            )
+
+            lc_init = data_init[0]
+            lc_err_init = data_init[1]
+
+            times = bayesian_blocks(
+                test_times[~np.isnan(lc_err_init)],
+                lc_init[~np.isnan(lc_err_init)],
+                sigma=lc_err_init[~np.isnan(lc_err_init)],
+                fitness='measures'
+            )
 
             if (time_start + time_end + dt == 0) and time_array is not None:
                 if times[-1] < test_times[-1]:
@@ -875,13 +960,14 @@ class MockObservation(object):
         lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use = \
             self._lightcurve_calc(times, lc_unit, photon_type=photon_type, energy_range=energy_range,
                                   energy_unit=energy_unit, fit_spectrum=fit_spectrum,
-                                  spectral_sample_num=spectral_sample_num)
+                                  spectral_sample_num=spectral_sample_num, frame=frame, output=output)
 
         # return lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use, times
         lc_dict = dict(lightcurve=lc * lc_unit, lightcurve_errors=lc_err * lc_unit,
                        ph_num=ph_num * unit.dimensionless_unscaled, \
                        num_scatt=num_scatt * unit.dimensionless_unscaled, times=times * unit.s, \
-                       theta_observer=self.theta_observer * unit.deg)
+                       theta_observer=self.theta_observer * unit.deg, frame=frame,
+                        output=output, z=self.z)
 
         if self.read_stokes:
             lc_dict['pol_deg'] = pol_deg * unit.dimensionless_unscaled
@@ -903,7 +989,7 @@ class MockObservation(object):
         return lc_dict
 
     def _energy_iterator(self, time_min, time_max, spectrum_unit, energy_min, energy_max, energy_unit=unit.keV,
-                         photon_type=None, calc_comv=False):
+                         photon_type=None, calc_comv=False, frame='source', output='iso'):
         """
         Iterates over a range of energies to calculate spectra and energy dependent polarization.
         Normalizes spectrum by the solid angle subtended by the detector to get isotropic equivalent values.
@@ -919,44 +1005,73 @@ class MockObservation(object):
             The spectrum will be constructed for only photons of this type.
         :param calc_comv: Default False. Boolean to denote if the energy range cuts should be determined from the lab
             frame energy of the photons or the comoving frame energy of the photons
+        :param frame: {'source','observer'}
+            Interpretation of time and energy selections.
+        :param output: {'iso','flux'}
+            'iso' produces isotropic-equivalent output.
+            'flux' returns flux-like values per cm^2 (requires z>0).
+
         :return: numpy arrays for the various mock observable quantities of interest.
         """
-        delta_energy = energy_max - energy_min
-        delta_t = time_max - time_min
-        spectrum = np.zeros(energy_max.size)
-        spectrum_error = np.zeros(energy_max.size)
-        pol_deg = np.empty(energy_max.size) * np.nan
-        pol_angle = np.empty(energy_max.size) * np.nan
-        stokes_i = np.empty(energy_max.size) * np.nan  # should always be one but keep it as a check of the MCRaT code
-        stokes_q = np.empty(energy_max.size) * np.nan
-        stokes_u = np.empty(energy_max.size) * np.nan
-        stokes_v = np.empty(
-            energy_max.size) * np.nan  # should always be zero, but including it for potential future use
-        pol_err = np.empty((energy_max.size, 2)) * np.nan
-        num_scatt = np.zeros(energy_max.size)
-        ph_num = np.zeros(energy_max.size)
+        frame, output = self._validate_frame_output(frame, output)
 
-        for i in range(energy_max.size):
-            idx = self._select_photons([time_min, time_max], photon_type=photon_type, \
-                                       energy_range=[energy_min[i], energy_max[i]], energy_unit=energy_unit, calc_comv=calc_comv)
+        # Convert time bounds to source frame
+        t_src = self._time_to_source(np.array([time_min, time_max], dtype=float), frame)
+        tmin_src, tmax_src = t_src[0], t_src[1]
+
+        # Convert energy bounds to source frame (lab energies only)
+        e_min_src = np.asarray(energy_min, dtype=float)
+        e_max_src = np.asarray(energy_max, dtype=float)
+        if (frame == 'observer') and (not calc_comv):
+            e_min_src = e_min_src * self._one_plus_z
+            e_max_src = e_max_src * self._one_plus_z
+
+        delta_energy_src = e_max_src - e_min_src
+        delta_t_src = (tmax_src - tmin_src)
+
+        spectrum = np.zeros(e_max_src.size)
+        spectrum_error = np.zeros(e_max_src.size)
+
+        pol_deg = np.empty(e_max_src.size) * np.nan
+        pol_angle = np.empty(e_max_src.size) * np.nan
+        stokes_i = np.empty(e_max_src.size) * np.nan
+        stokes_q = np.empty(e_max_src.size) * np.nan
+        stokes_u = np.empty(e_max_src.size) * np.nan
+        stokes_v = np.empty(e_max_src.size) * np.nan
+        pol_err = np.empty((e_max_src.size, 2)) * np.nan
+
+        num_scatt = np.zeros(e_max_src.size)
+        ph_num = np.zeros(e_max_src.size)
+
+        for i in range(e_max_src.size):
+            idx = self._select_photons(
+                [tmin_src, tmax_src],
+                photon_type=photon_type,
+                energy_range=[e_min_src[i], e_max_src[i]],
+                energy_unit=energy_unit,
+                calc_comv=calc_comv,
+                frame='source'  # already converted above
+            )
+
             if idx[0].size > 0:
                 if 'erg' in spectrum_unit.to_string():
                     if not calc_comv:
-                        spectrum[i] = np.sum(self.detected_photons.weight[idx] * \
-                                             self.detected_photons.get_energies(unit=unit.erg)[idx]) / delta_energy[i] / (
-                                          delta_t)
+                        e_src = self.detected_photons.get_energies(unit=unit.erg)[idx]
                     else:
-                        spectrum[i] = np.sum(self.detected_photons.weight[idx] * \
-                                             self.detected_photons.get_comv_energies(unit=unit.erg)[idx]) / delta_energy[i] / (
-                                          delta_t)
-                elif 'ct' in spectrum_unit.to_string():
-                    spectrum[i] = np.sum(self.detected_photons.weight[idx]) / delta_energy[i] / (delta_t)
-                else:
-                    print('The spectrum unit can only be set as erg/s/energy_unit or counts/s/energy_unit currently.')
+                        e_src = self.detected_photons.get_comv_energies(unit=unit.erg)[idx]
 
-                spectrum_error[i] = np.sqrt(
-                    np.mean(self.detected_photons.weight[idx] ** 2) / np.mean(self.detected_photons.weight[idx]) ** 2) * \
-                                    spectrum[i] / np.sqrt(idx[0].size)  # spectrum[i] / np.sqrt(idx[0].size) see https://arxiv.org/pdf/0909.0708.pdf for variance calculation
+                    spectrum[i] = np.sum(self.detected_photons.weight[idx] * e_src) / delta_energy_src[i] / delta_t_src
+                elif 'ct' in spectrum_unit.to_string():
+                    spectrum[i] = np.sum(self.detected_photons.weight[idx]) / delta_energy_src[i] / delta_t_src
+                else:
+                    raise UnitsError('Spectrum unit must contain erg or ct.')
+
+                spectrum_error[i] = (
+                        np.sqrt(np.mean(self.detected_photons.weight[idx] ** 2) / np.mean(
+                            self.detected_photons.weight[idx]) ** 2)
+                        * spectrum[i] / np.sqrt(idx[0].size)
+                )
+
                 ph_num[i] = idx[0].size
                 num_scatt[i] = np.average(self.detected_photons.scatterings[idx],
                                           weights=self.detected_photons.weight[idx])
@@ -964,19 +1079,33 @@ class MockObservation(object):
                 if self.read_stokes:
                     stokes_i[i], stokes_q[i], stokes_u[i], stokes_v[i], pol_deg[i], pol_angle[i], pol_err[i, 0], \
                     pol_err[i, 1] = \
-                        self._calc_polarization(self.detected_photons.s0[idx], self.detected_photons.s1[idx], \
-                                                self.detected_photons.s2[idx], self.detected_photons.s3[idx], \
-                                                self.detected_photons.weight[idx])
+                        self._calc_polarization(
+                            self.detected_photons.s0[idx], self.detected_photons.s1[idx],
+                            self.detected_photons.s2[idx], self.detected_photons.s3[idx],
+                            self.detected_photons.weight[idx]
+                        )
 
         factor = self._solid_angle()
         spectrum = spectrum/factor
         spectrum_error = spectrum_error/factor
 
+        # Cosmology conversion to flux
+        if output == 'flux':
+            if 'erg' in spectrum_unit.to_string():
+                scale = self._cosmo_energy_spectrum_density_scale(frame)
+            else:
+                # 'ct' counts spectrum is number spectrum per energy
+                scale = self._cosmo_photon_spectrum_scale()
+
+            spectrum = spectrum * scale
+            spectrum_error = spectrum_error * scale
+
+
         return spectrum, spectrum_error, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err
 
     @unit.quantity_input(energy_range=['energy', 'length'], delta_energy=['energy', 'length'], energy_bins=['energy', 'length'])
     def spectrum(self, time_start, time_end, spectrum_unit=unit.erg / unit.s / unit.keV, energy_range=[10**-7, 10**5]*unit.keV, \
-                 delta_energy=10**(0.1)*unit.keV, energy_bins=None, photon_type=None, fit_spectrum=False, sample_num=1e4, calc_comv=False):
+                 delta_energy=10**(0.1)*unit.keV, energy_bins=None, photon_type=None, fit_spectrum=False, sample_num=1e4, calc_comv=False, frame='source', output='iso'):
         """
         Calculates the spectrum and other energy-resolved parameters such as polarization for a set time interval.
 
@@ -1004,8 +1133,17 @@ class MockObservation(object):
             fitted spectral parameters
         :param calc_comv: Default False. Boolean to denote if the energy range cuts should be determined from the lab
             frame energy of the photons or the comoving frame energy of the photons
+        :param frame: {'source','observer'}
+            Interpretation of time and energy selections.
+        :param output: {'iso','flux'}
+            'iso' produces isotropic-equivalent output.
+            'flux' returns flux-like values per cm^2 (requires z>0).
+
         :return: A dicgionary that holds all the energy dependednt quantities that were calculated for the spectrum
         """
+
+        frame, output = self._validate_frame_output(frame, output)
+
         if ('erg' not in spectrum_unit.to_string()) & ('ct' not in spectrum_unit.to_string()):
             raise UnitsError(
                 'The spectrum unit can only be set as erg/s/energy_unit or counts/s/energy_unit currently.')
@@ -1016,56 +1154,75 @@ class MockObservation(object):
         if (np.sum(self.detected_photons.comv_p0) == 0) and calc_comv:
             raise InputParameterError('The comoving photon data has not been loaded to produce a comoving spectrum.')
 
-        # see if an instrument has been loaded and if the energy range parameter is none, if energy_range!=None then
-        # we use the explicitly defined energy_range
-        if self.is_instrument_loaded and (
-                np.equal([10**-7, 10**5], energy_range.value).sum() == 2) and self.instrument_spectral_energy_range is not None:
-            # load the instrumental constraints
-            log_energy_range = np.log10(self.instrument_spectral_energy_range)
-            energy_unit = self.instrument_spectral_energy_unit
-        else:
-            log_energy_range = np.log10(energy_range.value)
-            energy_unit = energy_range.unit
 
-        #may need to allow user to pass in custom energy bins
+        # Instrument defaults (interpretation: in the same frame as this call)
+        if self.is_instrument_loaded and (np.equal([10**-7, 10**5], energy_range.value).sum() == 2) and \
+                (self.instrument_spectral_energy_range is not None):
+            energy_unit_use = self.instrument_spectral_energy_unit
+            energy_range_vals = np.asarray(self.instrument_spectral_energy_range, dtype=float)
+        else:
+            energy_unit_use = energy_range.unit
+            energy_range_vals = np.asarray(energy_range.value, dtype=float)
+
+        # Convert energy range/bins to source frame if needed (lab frame only)
+        if (frame == 'observer') and (not calc_comv):
+            energy_range_vals_src = energy_range_vals * self._one_plus_z
+            delta_energy_src = delta_energy.value * self._one_plus_z
+        else:
+            energy_range_vals_src = energy_range_vals
+            delta_energy_src = delta_energy.value
+
+        # Construct energy bins in source frame
         if energy_bins is None:
-            delta_log_energy=np.log10(delta_energy.value)
+            log_energy_range = np.log10(energy_range_vals_src)
+            delta_log_energy = np.log10(delta_energy_src)
 
             energy_min = 10 ** np.arange(log_energy_range[0], log_energy_range[1], delta_log_energy)
             energy_max = energy_min * 10 ** delta_log_energy
             energy_bin_center = np.sqrt(energy_min * energy_max)
         else:
-            #create the N-1 array of energy bin centers, and min/max energy bin values that will be filled in
-            energy_min = energy_bins[:-1].copy()
-            energy_max = energy_bins[1:].copy()
-            energy_bin_center = energy_min + 0.5*(energy_max - energy_min)
-            
-            #format for entry into energy iterator
-            energy_unit = energy_bins.unit
-            energy_min = energy_min.value
-            energy_max = energy_max.value
-            energy_bin_center = energy_bin_center.value
+            # energy_bins are provided in requested frame -> convert to source frame (lab frame only)
+            energy_bins_use = energy_bins.to(energy_unit_use).value
+            if (frame == 'observer') and (not calc_comv):
+                energy_bins_use = energy_bins_use * self._one_plus_z
+
+            energy_min = energy_bins_use[:-1].copy()
+            energy_max = energy_bins_use[1:].copy()
+            energy_bin_center = energy_min + 0.5 * (energy_max - energy_min)
 
         spectrum, spectrum_error, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err = \
-            self._energy_iterator(time_start, time_end, spectrum_unit, energy_min, energy_max, energy_unit=energy_unit,
-                                  photon_type=photon_type, calc_comv=calc_comv)
+            self._energy_iterator(
+                time_start, time_end, spectrum_unit, energy_min, energy_max,
+                energy_unit=energy_unit_use, photon_type=photon_type, calc_comv=calc_comv,
+                frame=frame, output=output
+            )
 
+        # Convert energy axis back to requested frame for reporting (lab frame only)
+        energy_bin_center_out = energy_bin_center
+        if (frame == 'observer') and (not calc_comv):
+            energy_bin_center_out = self._energy_to_observer_axis(energy_bin_center, frame='observer')
+
+        # Fit spectrum ( requires counts spectrum)
         fit, fit_errors, model_use = np.zeros(4) * np.nan, np.zeros(3) * np.nan, ''
         if fit_spectrum and ('ct' in spectrum_unit.to_string()):
-            # break energy in fit always has same units as the energy bins
-            fit, fit_errors, model_use = self.spectral_fit(spectrum, spectrum_error, ph_num, energy_bin_center*energy_unit,
-                                                            sample_num=sample_num)
-        else:
-            if fit_spectrum:
-                raise ValueError('The units of the spectrum needs to be counts/s/energy_unit to fit the spectrum.')
+            fit, fit_errors, model_use = self.spectral_fit(
+                spectrum, spectrum_error, ph_num, energy_bin_center_out * energy_unit_use,
+                sample_num=sample_num
+            )
+        elif fit_spectrum:
+            raise ValueError('The units of the spectrum needs to be ct/s/energy_unit to fit the spectrum.')
 
-        # return spectrum, spectrum_error, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use, energy_bin_center
-        spec_dict = dict(spectrum=spectrum * spectrum_unit, spectrum_errors=spectrum_error * spectrum_unit,
-                         ph_num=ph_num * unit.dimensionless_unscaled, \
-                         num_scatt=num_scatt * unit.dimensionless_unscaled,
-                         energy_bin_center=energy_bin_center * energy_unit, \
-                         theta_observer=self.theta_observer * unit.deg)
-
+        spec_dict = dict(
+            spectrum=spectrum * spectrum_unit,
+            spectrum_errors=spectrum_error * spectrum_unit,
+            ph_num=ph_num * unit.dimensionless_unscaled,
+            num_scatt=num_scatt * unit.dimensionless_unscaled,
+            energy_bin_center=energy_bin_center_out * energy_unit_use,
+            theta_observer=self.theta_observer * unit.deg,
+            frame=frame,
+            output=output,
+            z=self.z
+        )
 
         if self.read_stokes:
             spec_dict['pol_deg'] = pol_deg * unit.dimensionless_unscaled
@@ -1078,9 +1235,17 @@ class MockObservation(object):
             spec_dict['pol_angle_errors'] = pol_err[:, 1] * unit.deg
 
         if fit_spectrum and ('ct' in spectrum_unit.to_string()):
-            spec_dict['fit'] = dict(alpha=fit[0], beta=fit[1], break_energy=fit[2] * energy_unit, normalization=fit[3])
-            spec_dict['fit_errors'] = dict(alpha_errors=fit_errors[0], beta_errors=fit_errors[1],
-                                           break_energy_errors=fit_errors[2] * energy_unit)
+            spec_dict['fit'] = dict(
+                alpha=fit[0],
+                beta=fit[1],
+                break_energy=fit[2] * energy_unit_use,
+                normalization=fit[3]
+            )
+            spec_dict['fit_errors'] = dict(
+                alpha_errors=fit_errors[0],
+                beta_errors=fit_errors[1],
+                break_energy_errors=fit_errors[2] * energy_unit_use
+            )
             spec_dict['model_use'] = model_use
 
         return spec_dict
@@ -1149,11 +1314,12 @@ class MockObservation(object):
         return i, q, u, v, p, chi, sigma_pr / mu_factor, np.rad2deg(sigma_chi)
 
     @unit.quantity_input(energy_range=['energy', 'length'])
-    def polarization(self, time_start, time_end, photon_type=None, energy_range=None):
+    def polarization(self, time_start, time_end, photon_type=None, energy_range=None, frame='source'):
         """
         Calculates the polarization degree, angle, summed stokes parameters and the errors of a set of photons detected
         in some time interval from time_start to time_end. The set of photons can be further selected by photon type
-        and/or energy range.
+        and/or energy range. If `frame='observer'`, time and lab-frame energy cuts are interpreted in observer variables and
+          converted internally to select the appropriate source-frame photons. Returned polarization quantities themselves are dimensionless/angles and are not rescaled by distance.
 
         :param time_start: start time in seconds to start accumulating photons to calculate the polarization quantities
         :param time_end: end time in seconds to stop accumulating photons to calculate the polarization quantities
@@ -1161,46 +1327,60 @@ class MockObservation(object):
             The spectrum will be constructed for only photons of this type.
         :param energy_range: None or astropy quantity array of energy bin edges for the energy range of interest. None means that there
             will be no energy cuts made. If passing in an array the format should be [min, max].
+        :param frame: {'source','observer'}
+            Interpretation of time and energy selections.
+
         :return: A dictionary that contains all the relevant polarization parameters and errors
         """
-        if self.read_stokes:
-            # see if an instrument has been loaded and if the energy range parameter is none, if energy_range!=None then
-            # we use the explicitly defined energy_range
-            if self.is_instrument_loaded and energy_range is None and self.instrument_polarization_energy_range is not None:
-                # load the instrumental constraints
-                energy_range = self.instrument_polarization_energy_range
-                energy_unit = self.instrument_polarization_energy_unit
-            else:
-                if energy_range is None:
-                    energy_unit=None
-                else:
-                    energy_unit=energy_range.unit
-                    energy_range=energy_range.value
 
+        frame = str(frame).lower()
+        if frame not in ('source', 'observer'):
+            raise ValueError("frame must be 'source' or 'observer'.")
 
-            idx = self._select_photons([time_start, time_end], photon_type=photon_type, energy_range=energy_range, \
-                                       energy_unit=energy_unit)
-
-            pol_err = np.empty((1, 2)) * np.nan
-
-            stokes_i, stokes_q, stokes_u, stokes_v, pol_deg, pol_angle, pol_deg_err, pol_angle_err = \
-                self._calc_polarization(self.detected_photons.s0[idx], self.detected_photons.s1[idx], \
-                                        self.detected_photons.s2[idx], self.detected_photons.s3[idx], \
-                                        self.detected_photons.weight[idx])
-
-            pol_dict = dict(stokes_i=stokes_i * unit.dimensionless_unscaled,
-                            stokes_q=stokes_q * unit.dimensionless_unscaled, \
-                            stokes_u=stokes_u * unit.dimensionless_unscaled,
-                            stokes_v=stokes_v * unit.dimensionless_unscaled, \
-                            pol_deg=pol_deg * unit.dimensionless_unscaled, pol_angle=pol_angle * unit.deg, \
-                            pol_deg_errors=pol_deg_err * unit.dimensionless_unscaled,
-                            pol_angle_errors=pol_angle_err * unit.deg, \
-                            theta_observer=self.theta_observer * unit.deg)
-
-            # return stokes_i, stokes_q, stokes_u, stokes_v, pol_deg, pol_angle, pol_err
-            return pol_dict
-        else:
+        if not self.read_stokes:
             raise ValueError('The stokes parameters have not been loaded and polarization cannot be calculated.')
+
+        # Instrument defaults (interpretation: in the same frame as this call)
+        if self.is_instrument_loaded and energy_range is None and self.instrument_polarization_energy_range is not None:
+            energy_range_vals = self.instrument_polarization_energy_range
+            energy_unit_use = self.instrument_polarization_energy_unit
+        else:
+            if energy_range is None:
+                energy_unit_use = None
+                energy_range_vals = None
+            else:
+                energy_unit_use = energy_range.unit
+                energy_range_vals = energy_range.value
+
+        idx = self._select_photons(
+            [time_start, time_end],
+            photon_type=photon_type,
+            energy_range=energy_range_vals,
+            energy_unit=energy_unit_use if energy_unit_use is not None else unit.keV,
+            calc_comv=False,
+            frame=frame
+        )
+
+        stokes_i, stokes_q, stokes_u, stokes_v, pol_deg, pol_angle, pol_deg_err, pol_angle_err = \
+            self._calc_polarization(
+                self.detected_photons.s0[idx], self.detected_photons.s1[idx],
+                self.detected_photons.s2[idx], self.detected_photons.s3[idx],
+                self.detected_photons.weight[idx]
+            )
+
+        return dict(
+            stokes_i=stokes_i * unit.dimensionless_unscaled,
+            stokes_q=stokes_q * unit.dimensionless_unscaled,
+            stokes_u=stokes_u * unit.dimensionless_unscaled,
+            stokes_v=stokes_v * unit.dimensionless_unscaled,
+            pol_deg=pol_deg * unit.dimensionless_unscaled,
+            pol_angle=pol_angle * unit.deg,
+            pol_deg_errors=pol_deg_err * unit.dimensionless_unscaled,
+            pol_angle_errors=pol_angle_err * unit.deg,
+            theta_observer=self.theta_observer * unit.deg,
+            frame=frame,
+            z=self.z
+        )
 
     @unit.quantity_input(spectral_fit_energy_range=['energy', 'length'])
     def set_spectral_fit_parameters(self, spectral_fit_energy_range=[8, 40e3]*unit.keV, \
