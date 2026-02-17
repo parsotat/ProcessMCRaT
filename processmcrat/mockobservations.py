@@ -576,51 +576,77 @@ class MockObservation(object):
                                                    comv_p0=comv_p0, comv_p1=comv_p1, comv_p2=comv_p2, \
                                                    comv_p3=comv_p3, s0=s0, s1=s1, s2=s2, s3=s3, photon_type=pt)
 
-    def _select_photons(self, times, photon_type=None, energy_range=None, energy_unit=unit.keV, calc_comv=False):
+    def _select_photons(self, times, photon_type=None, energy_range=None, energy_unit=unit.keV, calc_comv=False, frame='source'):
         """
         Applies time cuts to a set of observed photons. Can also apply photon type and energy range cuts. The energy
         range cuts can be based on the lab frame or the comoving frame energies.
 
-        :param times: list or array in the form of [min, max] that denote the time bin edges of interest
+        :param times: list or array in the form of [min, max] that denote the time bin edges of interest in the requested `frame`.
         :param photon_type: None or a string denoting the photon type of interest. (See MCRaT documentation for each photon type)
-        :param energy_range: list or array in the form of [min, max] that denote the energy bin edges of interest
+        :param energy_range: list or array in the form of [min, max] that denote the energy bin edges of interest in the requested `frame` (lab-frame only).
         :param energy_unit: Default keV or any astropy unit that specified the energy range units.
         :param calc_comv: Default False. Boolean to denote if the energy range cuts should be determined from the lab
-            frame energy of the photons or the comoving frame energy of the photons
+            frame energy of the photons or the comoving frame energy of the photons. Cosmological frame conversions
+            are not applied to comoving energies.
+        :param frame: {'source','observer'}, optional
+            Interpret `times` and `energy_range` in this frame. Internally, selection is always
+            performed in the source frame.
         :return: array of the indexes of photons that meet the time/type/energy restriction
         """
 
-        if energy_range is not None:
+        frame = str(frame).lower()
+        if frame not in ('source', 'observer'):
+            raise ValueError("frame must be 'source' or 'observer'.")
+
+        # Convert interval to source frame for selection
+        t_src = self._time_to_source(np.asarray(times, dtype=float), frame)
+
+        # Energy selection: only apply cosmological conversion for lab-frame energies
+        e_range_src = energy_range
+        if (energy_range is not None) and (not calc_comv):
+            e_range_src = self._energy_range_to_source(energy_range, frame)
+
+        if e_range_src is not None:
             if calc_comv:
-                ph_energy=self.detected_photons.get_comv_energies(unit=energy_unit)
+                ph_energy = self.detected_photons.get_comv_energies(unit=energy_unit)
             else:
-                ph_energy=self.detected_photons.get_energies(unit=energy_unit)
+                ph_energy = self.detected_photons.get_energies(unit=energy_unit)
 
         if photon_type is None:
-            if energy_range is None:
-                idx = np.where((self.detected_photons.detection_time >= times[0]) & \
-                               (self.detected_photons.detection_time < times[1]) & (
-                                   ~np.isnan(self.detected_photons.s0)))
+            if e_range_src is None:
+                idx = np.where(
+                    (self.detected_photons.detection_time >= t_src[0]) &
+                    (self.detected_photons.detection_time < t_src[1]) &
+                    (~np.isnan(self.detected_photons.s0))
+                )
             else:
-                idx = np.where((self.detected_photons.detection_time >= times[0]) \
-                               & (self.detected_photons.detection_time < times[1]) & (
-                                   ~np.isnan(self.detected_photons.s0)) \
-                               & (ph_energy >= energy_range[0]) \
-                               & (ph_energy < energy_range[1]))
+                idx = np.where(
+                    (self.detected_photons.detection_time >= t_src[0]) &
+                    (self.detected_photons.detection_time < t_src[1]) &
+                    (~np.isnan(self.detected_photons.s0)) &
+                    (ph_energy >= e_range_src[0]) &
+                    (ph_energy < e_range_src[1])
+                )
         else:
-            if energy_range is None:
-                idx = np.where((self.detected_photons.detection_time >= times[0]) \
-                               & (self.detected_photons.detection_time < times[1]) & (
-                                   ~np.isnan(self.detected_photons.s0)) \
-                               & (self.detected_photons.photon_type == photon_type))
+            if e_range_src is None:
+                idx = np.where(
+                    (self.detected_photons.detection_time >= t_src[0]) &
+                    (self.detected_photons.detection_time < t_src[1]) &
+                    (~np.isnan(self.detected_photons.s0)) &
+                    (self.detected_photons.photon_type == photon_type)
+                )
             else:
-                idx = np.where((self.detected_photons.detection_time >= times[0]) & (
-                        self.detected_photons.detection_time < times[1]) \
-                               & (~np.isnan(self.detected_photons.s0)) & (
-                                       self.detected_photons.photon_type == photon_type) \
-                               & (ph_energy >= energy_range[0]) \
-                               & (ph_energy < energy_range[1]))
+                idx = np.where(
+                    (self.detected_photons.detection_time >= t_src[0]) &
+                    (self.detected_photons.detection_time < t_src[1]) &
+                    (~np.isnan(self.detected_photons.s0)) &
+                    (self.detected_photons.photon_type == photon_type) &
+                    (ph_energy >= e_range_src[0]) &
+                    (ph_energy < e_range_src[1])
+                )
+
         return idx
+
 
     def _time_iterator(self, times, lc_unit, photon_type=None, energy_range=None, energy_unit=unit.keV,
                        fit_spectrum=False, spectrum_energy_range=[10**-7, 10**5], \
