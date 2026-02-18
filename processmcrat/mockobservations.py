@@ -1,9 +1,25 @@
 """
-This file contains classes to take the MCRaT output and create mock observed light curves, spectra, and polarizations
+Mock observation tools for MCRaT simulations.
 
-Written by: Tyler Parsotan
+This module provides utilities to convert MCRaT photon output into mock
+observables for a distant detector, including:
 
+- Isotropic-equivalent and flux light curves.
+- Time-integrated and time-resolved spectra (with optional Band/COMP fits).
+- Linear polarization degree and angle as a function of time or energy.
+
+The core classes are
+--------------------
+ObservedPhotonList
+    Photon container with detection times and optional comoving and Stokes data.
+Instrument
+    Convenience class to specify energy bandpasses for spectra, light curves,
+    and polarization.
+MockObservation
+    Main interface for constructing mock observations from a loaded McratSimLoad
+    object or a previously saved event file.
 """
+
 import numpy as np
 import scipy.stats as ss
 from scipy.optimize import curve_fit
@@ -17,14 +33,37 @@ from astropy.modeling import InputParameterError
 from astropy.cosmology import Planck18, FlatLambdaCDM
 
 from .mclib import *
+from .mclib import _has_energy_in_denominator
 
 
 class ObservedPhotonList(PhotonList):
     """
-    Observed photon class that inherits from Photon class. these are the photons that have a calculated time stamp and
-    have been detected by at an observer at some observer viewing angle
-    :param Photon:
-    :return:
+    Container for photons detected by a mock observer.
+
+    This extends :class:`processmcrat.PhotonList` with an additional
+    `detection_time` attribute giving the time each photon would be
+    recorded by a virtual detector at a fixed radius and viewing angle.[file:12]
+
+    Parameters
+    ----------
+    r0, r1, r2 : array-like or `~astropy.units.Quantity`
+        Photon positions in Cartesian coordinates (x, y, z).
+    p0, p1, p2, p3 : array-like or `~astropy.units.Quantity`
+        Photon four-momentum components.
+    weight : array-like or `~astropy.units.Quantity`
+        Statistical weights associated with each photon.
+    scatterings : array-like or `~astropy.units.Quantity`
+        Number of scatterings each photon has undergone.
+    file_index : array-like or `~astropy.units.Quantity`
+        Index of each photon in the original MCRaT mcdata file.
+    t_detect : array-like or `~astropy.units.Quantity`
+        Detection time of each photon at the mock observer.
+    comv_p0, comv_p1, comv_p2, comv_p3 : array-like or `~astropy.units.Quantity`, optional
+        Comoving-frame four-momentum components (if available).
+    s0, s1, s2, s3 : array-like or `~astropy.units.Quantity`, optional
+        Stokes parameters for polarized simulations.
+    photon_type : array-like, optional
+        Photon type flag as defined in the MCRaT documentation.[file:12]
     """
 
     def __init__(self, r0, r1, r2, p0, p1, p2, p3, weight, scatterings, file_index, t_detect, comv_p0=None,
@@ -61,26 +100,42 @@ class ObservedPhotonList(PhotonList):
 
 class Instrument(object):
     """
-    This instrument class allows users to specify various energy ranges for the mock observations that they want to
-    calculate
+    Specification of detector energy bandpasses for mock observations.
+
+    An `Instrument` encodes the energy ranges used for:
+    - Spectral calculations and spectral fitting.
+    - Light-curve calculations.
+    - Polarization calculations.[file:12]
+
+    Once created, an `Instrument` can be loaded into a `MockObservation`
+    instance via :meth:`MockObservation.load_instrument`, after which its
+    energy ranges are used as defaults for the corresponding methods.
     """
 
     @unit.quantity_input(spectral_energy_range=['energy','length'], lightcurve_energy_range=['energy','length'], polarization_energy_range=['energy','length'])
     def __init__(self, name='default instrument', spectral_energy_range=None, lightcurve_energy_range=None,\
                  polarization_energy_range=None):
         """
-        Create an instrument that 'observes'/fit GRB spectra within an energy range. A separate energy range can be specified
-        for the LC measurement and the polarization measurement. Creating an instrument and loading it in a mock observation
-        automatically applies all the specified energy limits for the various mock observed quantities.
+        Create an instrument definition with optional bandpasses.[file:12]
 
-        :param name: string that denotes the name of the user created instrument
-        :param spectral_energy_range: Default None or astropy auantity array with format [min,max]. None means that the
-            default values are taken from the mockobservation methods to calculate/fit spectra
-        :param lightcurve_energy_range: Default None astropy auantity array with format [min,max]. None means that the
-            default values are taken from the mockobservation methods to calculate light curves
-        :param polarization_energy_range: Default None astropy auantity array with format [min,max]. None means that the
-            default values are taken from the mockobservation methods to calculate polarization degree and angle
+        Parameters
+        ----------
+        name : str, optional
+            Human-readable name for this instrument.
+        spectral_energy_range : `~astropy.units.Quantity`, optional
+            Two-element array-like ``[E_min, E_max]`` giving the energy range
+            used for spectra and spectral fitting. If `None`, spectrum-related
+            methods fall back to their own defaults.
+        lightcurve_energy_range : `~astropy.units.Quantity`, optional
+            Two-element array-like ``[E_min, E_max]`` giving the energy range
+            used for light-curve calculations. If `None`, `lightcurve` uses
+            its own default or an explicitly passed range.
+        polarization_energy_range : `~astropy.units.Quantity`, optional
+            Two-element array-like ``[E_min, E_max]`` giving the energy range
+            used for polarization calculations. If `None`, `polarization`
+            uses its own default or an explicitly passed range.
         """
+
         self.name = name
         self.spectral_energy_range = spectral_energy_range
         #self.spectral_energy_unit = spectral_energy_unit
@@ -94,35 +149,52 @@ class MockObservation(object):
     def __init__(self, theta_observer, acceptancetheta_observer, r_observer, frames_per_sec, hydrosim_dim=2,
                  phi_observer=0, acceptancephi_observer=0, mcratsimload_obj=None, id=None, directory=None, z=0.0, cosmology=Planck18):
         """
-        Creates a mock observation for a loaded MCRaT data frame where the user specified information related to the
-        location of the observer with respect to the jet axis, the size of the angle bin in which the observer will
-        collect photons, the radial location of the observer. The user also needs to specify the hydrodynamic simulation
-        parameter of frames per second. This should be identical to what was passed to MCRaT in the mc.par file for the
-        MCRaT simulation that is being analyzed.
+        Construct a mock observation for a given MCRaT simulation output.
 
-        The user can use a McratSimLoad object with all the loaded data from a given MCRaT data frame as the starting point
-        to conduct a mock observation. It is also possible to load a created event file. This can be done by ignoring
-        mcratsimload_obj and just passing in the unique id that was used in a prior call to the save_event_file method
-        and also passing in the directory where the event file is located.
+        This sets the observer geometry (viewing angle, acceptance cone,
+        detector radius) and hydrodynamic simulation parameters. Photon data
+        can be provided either via a `McratSimLoad` object or by loading a
+        previously saved event file.
 
-        :param theta_observer: observer location with respect to the jet axis, value needs to be in degrees
-        :param acceptancetheta_observer: The width of the angle bin for which the observer will collect photons. ie for
-            theta_observer=3 degrees and  acceptancetheta_observer=3 degrees, photons will be collected if they are moving
-            towards the observer within the angle range of 1.5-4.5 degrees.
-        :param r_observer: The radius that the detector is located. Units should be cm.
-        :param frames_per_sec: The hydrodynamic simulation's frames per second. Should be identical to what is specified
-            in the mc.par file of the MCRaT simulation that is being analyzed.
-        :param hydrosim_dim: The number of dimensions of the hydrodynamic simulation that was analyzed with MCRaT. Should be
-            identical to what is specified in the mcrat_input.h file of the MCRaT simulation that is being analyzed.
-        :param phi_observer: Default 0 degrees. For 3D simulations, this is the azimuthal angle location of the observer
-            in degrees
-        :param acceptancephi_observer: Default 0 degrees. For 3D simulations, this is the azimuthal angle width of the
-            angle bin for which the observer will collect photons
-        :param mcratsimload_obj: Default None. The McratSimLoad object that contains the loaded Mcrat data frame that the
-            user wants to utilize to conduct a mock observation
-        :param id: Default None or string denoting the unique identifier for the simulation that is being analyzed. This
-            should be identical to the id passed to a prior call to the save_event_file method.
-        :param directory: The location of the event file that the user would like to load
+
+        Parameters
+        ----------
+        theta_observer : float
+            Polar angle of the observer relative to the jet axis (degrees).
+        acceptancetheta_observer : float
+            Full opening angle of the polar acceptance cone (degrees). Only
+            photons with propagation directions within this cone are collected.
+        r_observer : float
+            Radius of the virtual detector from the central engine (cm).
+        frames_per_sec : float
+            Hydrodynamic simulation frame rate (frames per second). Must match
+            the value used in the original MCRaT run.
+        hydrosim_dim : {2, 3}, optional
+            Dimensionality of the hydrodynamic simulation (2D axisymmetric
+            or full 3D). Affects how photon directions and solid angle are
+            computed.
+        phi_observer : float, optional
+            Azimuthal angle of the observer (degrees). Used only if
+            ``hydrosim_dim == 3``.
+        acceptancephi_observer : float, optional
+            Full opening angle of the azimuthal acceptance cone (degrees),
+            used only in 3D simulations.[file:12]
+        mcratsimload_obj : `McratSimLoad`, optional
+            Loaded MCRaT data frame to be used as the source photon list.
+            If provided, photons are filtered and converted into an
+            `ObservedPhotonList`.
+        id : str, optional
+            Simulation identifier used in event file names (when loading
+            from disk instead of from `mcratsimload_obj`).
+        directory : str, optional
+            Directory containing a previously saved event file. Used together
+            with `id` to load an existing mock observation.
+        z : float, optional
+            Cosmological redshift of the source. Required for observer-frame
+            outputs or flux-like quantities.
+        cosmology : `~astropy.cosmology.FLRW`, optional
+            Cosmology used for distance calculations. Defaults to
+            `astropy.cosmology.Planck18`.
         """
 
 
@@ -578,20 +650,40 @@ class MockObservation(object):
 
     def _select_photons(self, times, photon_type=None, energy_range=None, energy_unit=unit.keV, calc_comv=False, frame='source'):
         """
-        Applies time cuts to a set of observed photons. Can also apply photon type and energy range cuts. The energy
-        range cuts can be based on the lab frame or the comoving frame energies.
+        Select photons in a given time and energy interval, with optional
+        filtering by photon type.[file:12]
 
-        :param times: list or array in the form of [min, max] that denote the time bin edges of interest in the requested `frame`.
-        :param photon_type: None or a string denoting the photon type of interest. (See MCRaT documentation for each photon type)
-        :param energy_range: list or array in the form of [min, max] that denote the energy bin edges of interest in the requested `frame` (lab-frame only).
-        :param energy_unit: Default keV or any astropy unit that specified the energy range units.
-        :param calc_comv: Default False. Boolean to denote if the energy range cuts should be determined from the lab
-            frame energy of the photons or the comoving frame energy of the photons. Cosmological frame conversions
-            are not applied to comoving energies.
-        :param frame: {'source','observer'}, optional
-            Interpret `times` and `energy_range` in this frame. Internally, selection is always
-            performed in the source frame.
-        :return: array of the indexes of photons that meet the time/type/energy restriction
+        Time and (lab-frame) energy cuts can be specified either in the
+        source frame or the observer frame. Internally, all selections are
+        performed in the source frame.[file:12]
+
+        Parameters
+        ----------
+        times : array-like
+            Two-element array-like ``[t_min, t_max]`` giving the time interval
+            in the requested `frame`.
+        photon_type : str or None, optional
+            If given, restrict selection to photons with this type label as
+            defined by the MCRaT simulation.
+        energy_range : array-like or None, optional
+            Two-element array-like ``[E_min, E_max]`` giving lab-frame
+            energy cuts in the requested `frame`. If `None`, no energy
+            selection is applied.
+        energy_unit : `~astropy.units.Unit`, optional
+            Unit of `energy_range` and of the internal energy cuts.
+        calc_comv : bool, optional
+            If `True`, energy cuts are applied in the comoving frame using
+            `get_comv_energies`; no cosmological conversion is applied.
+            If `False`, cuts are applied in the lab frame with appropriate
+            redshift handling.
+        frame : {'source', 'observer'}, optional
+            Interpretation of `times` and (lab-frame) `energy_range`.
+
+        Returns
+        -------
+        idx : ndarray
+            Index array of photons that satisfy the time, type, and energy
+            selections, suitable for direct indexing into `detected_photons`.
         """
 
         frame = str(frame).lower()
@@ -652,8 +744,14 @@ class MockObservation(object):
                        fit_spectrum=False, spectrum_energy_range=[10**-7, 10**5], \
                        spectrum_delta_energy=1.25, spectrum_energy_unit=unit.keV, spectral_sample_num=1e3, frame='source', output='iso'):
         """
-        Function to iterate over time bin edges to calculate various parameters of interest as a function of time. The
-        time resolved polarization are based on the same cuts used to calculate the light curve.
+        Iterate over time bins and compute light-curve and time-resolved
+        polarization (and optionally spectra) in each bin.[file:12]
+
+        See Also
+        --------
+        _lightcurve_calc : Public wrapper that also applies the geometric
+            solid-angle correction.
+        lightcurve : High-level user-facing interface.
 
         :param times: array of time bin edges
         :param lc_unit: astropy unit of the calculated light curve. Can only be erg/s or counts/s.
@@ -804,9 +902,12 @@ class MockObservation(object):
     def _lightcurve_calc(self, times, lc_unit, photon_type=None, energy_range=None, energy_unit=unit.keV,
                          fit_spectrum=False, spectral_sample_num=1e4, frame='source', output='iso'):
         """
-        Calculates the light curve mock observation including the geometric factor that makes it an isotropic equvalent
-        quantity. The associated time-resolved polarization is also calculated in the same energy range specified. While
-        the spectral fitting energy range can be separately specified.
+        Compute an isotropic-equivalent light curve and time-resolved
+        polarization over a set of time bins.
+
+        This is a thin wrapper around :meth:`_time_iterator` that additionally
+        applies the geometric solid-angle factor corresponding to the
+        observer's acceptance cone.
 
         :param times:  array of time bin edges
         :param lc_unit: astropy unit of the calculated light curve. Can only be erg/s or counts/s.
@@ -847,47 +948,60 @@ class MockObservation(object):
                    energy_range=None, variable_t_bins=False, fit_spectrum=False,
                    spectral_sample_num=1e4, frame='source', output='iso'):
         """
-        Calculates the light curve and other time resolved parameters such as polarization and time resolved spectral fits.
-        The energy range used to calculate the light curve is also used to calculate the time-resolved polarization degrees
-        and angles.
+        Calculate a mock light curve and associated time-resolved quantities.
 
-        Before conducting time-resolved spectral fitting the user needs to use the set_spectral_fit_parameters() method
-        to set the spectral fitting ranges. If an instrument is loaded with spectral fitting vlaues specified then those
-        values will be used by default.
+        The light curve is computed either on uniform bins defined by
+        ``time_start``, ``time_end``, and ``dt``, or on user-specified bins
+        given by `time_array`. Optionally, Bayesian blocks can be used to
+        construct adaptive time bins.
 
-        The time-resolved quantities can be calculated using uniform or variable time bins, where a bayesian blocks
-        algorithm is used to determine the variable time bin sizes.
+        If frame=observer, time and energy cuts are converted to the lab frame and are applied
+        to the observed photons in that frame.
 
-        This method can be called by passing in a start time, end time, and dt otherwise the use can pass in an array with
-        time bin edges which will be used instead.
+        Parameters
+        ----------
+        time_start : float, optional
+            Start time of the light curve in seconds (requested `frame`).
+        time_end : float, optional
+            End time of the light curve in seconds (requested `frame`).
+        dt : float, optional
+            Uniform time-bin width in seconds, if `time_array` is not supplied.
+        time_array : array-like, optional
+            Array of time-bin edges. If provided, `time_start`, `time_end`,
+            and `dt` are ignored.
+        lc_unit : `~astropy.units.Unit`, optional
+            Output unit of the light curve. Must be either ``erg/s`` or
+            ``count/s``.
+        photon_type : str or None, optional
+            If given, restrict all quantities to photons of this type.
+        energy_range : `~astropy.units.Quantity` or None, optional
+            Two-element array-like ``[E_min, E_max]`` defining the lab-frame
+            energy band. If `None`, no energy cuts are applied unless an
+            `Instrument` is loaded with a light-curve bandpass.
+        variable_t_bins : bool, optional
+            If `True`, use Bayesian blocks to define variable-width time bins
+            based on an initial uniform-binned light curve.
+        fit_spectrum : bool, optional
+            If `True`, perform Band/COMP spectral fitting in each time bin
+            using :meth:`spectrum`. Requires that spectral fit parameters
+            have been set with :meth:`set_spectral_fit_parameters`.
+        spectral_sample_num : int, optional
+            Number of bootstrap samples used when estimating spectral fit
+            parameter uncertainties.
+        frame : {'source', 'observer'}, optional
+            Interpretation of `time_start`, `time_end`, `dt`, and `time_array`.
+        output : {'iso', 'flux'}, optional
+            If 'iso', return isotropic-equivalent luminosities. If 'flux',
+            convert to flux-like units at redshift `z` using the configured
+            cosmology.
 
-        :param time_start: start time of the light curve in seconds
-        :param time_end: end time of the light curve in seconds
-        :param dt: uniform time bin sizes to be used for the light curve
-        :param time_array: numpy array of time bin edges
-        :param lc_unit: astropy unit of the calculated light curve. Can only be erg/s (default) or counts/s.
-        :param photon_type: Default None or a string denoting a photon type of interest. (See MCRaT documentation for each photon type)
-            None denotes that there will be no selection for calculating quantities based on photon type
-        :param energy_range: None or astropy quantity array of energy bin edges for the energy range of interest. None means that there
-            will be no energy cuts made. If passing in an array the format should be [min, max]
-        :param variable_t_bins: Boolean to denote if the bayesian blocks alogithm should be used to determine light curve
-            time bin widths
-        :param fit_spectrum: Default False. Boolean to denote if the spectra collected in each energy bin should be fit
-            with the Band and cutoff power law (COMP) functions. There can be no photon type cuts made for the spectral fits.
-            If set to True, the default energy range for spectral fitting is from 8-40e3 keV (see
-            set_spectral_fit_parameters() method), otherwise an instrument needs to be loaded to change these defaults.
-        :param spectral_sample_num: The number of bootstrap samples that should be taken to determine errors on the
-            fitted spectral parameters
-         :param frame: {'source','observer'}
-            Interpretation of time and energy selections.
-        :param output: {'iso','flux'}
-            'iso' produces isotropic-equivalent output.
-            'flux' returns flux-like values per cm^2 (requires z>0).
-
-        :return: a lightcurve dictionary denoting all the quantities that were able to be calculated. If stokes parameters
-            are loaded the dictionary will include polarization quantities automatically. If the user requested that the
-            time resolved spectra be fitted then the time-resolved spectra parameters will be included as well.
-            Note: - 'frame', 'output', 'z' are included as well and if frame='observer', 'times' are observer-frame
+        Returns
+        -------
+        lc_dict : dict
+            Dictionary containing light-curve arrays and associated metadata.
+            Keys include 'lightcurve', 'lightcurve_errors', 'ph_num',
+            'num_scatt', 'times', 'theta_observer', 'frame', 'output', 'z',
+            and, if available, polarization and spectral-fit quantities.
         """
 
         frame, output = self._validate_frame_output(frame, output)
@@ -1118,45 +1232,68 @@ class MockObservation(object):
     def spectrum(self, time_start, time_end, spectrum_unit=unit.erg / unit.s / unit.keV, energy_range=[10**-7, 10**5]*unit.keV, \
                  delta_energy=10**(0.1)*unit.keV, energy_bins=None, photon_type=None, fit_spectrum=False, sample_num=1e4, calc_comv=False, frame='source', output='iso', integrated=None):
         """
-        Calculates the spectrum and other energy-resolved parameters such as polarization for a set time interval.
+        Calculate a time-integrated spectrum and energy-resolved quantities
+        over a specified time interval. Time and energy cuts are converted to
+        the lab frame and are applied to the observed photons in that frame.
 
-        This method can also fit the spectrum but the details of the spectral fit need to be set before the fitting can
-        be done in this function. This is accomplished by calling the set_spectral_fit_parameters() method. See the
-        docstring for this method to see what the default values are.
+        The spectrum can be returned either as a differential quantity
+        (per unit energy, e.g. erg/s/keV or ct/s/keV) or as an energy-integrated
+        quantity (erg/s or ct/s). If `fit_spectrum=True`, Band or COMP
+        models are fit to the counts spectrum within a configurable
+        energy range.
 
-        :param time_start: start time in seconds to start accumulating photons to calculate the spectrum
-        :param time_end: end time in seconds to stop accumulating photons to calculate the spectrum
-        :param spectrum_unit: Default unit.erg / unit.s / unit.keV or astropy unit of the constructed spectrum.
-            Differential spectra should have an energy unit in the denominator
-            (e.g. erg/s/keV, ct/s/keV). Integrated spectra should not
-            (e.g. erg/s, ct/s).
-        :param energy_range: Default [10**-7, 10**5]*unit.keV or astropy quantity array of energy bin edges for the
-            energy range of interest. The format of the array should be [min, max]. This will be the min energy range of the spectrum
-            and the max energy of the spectrum. Photons with energies outside of this range will be ignored.
-        :param delta_energy: Default 10**(0.1)*unit.keV or astropy quantity object. The width of the spectral energy bins for the spectra. Needs to be
-            the same units as the energy_range values.
-        :param energy_bins: Default None, or a astropy quantity array of the spectral energy bins that will be used to construct the spectrum. The array should be N_bin+1 in size, where N_bin is the number of energy bins that the user wants. the default of None will indicate not to use custom energy bins and instead construct the spectral energy bins from the energy_range and delta_energy function parameters. If an astropy quantity array is passed in, then the the energy_range and delta_energy function parameters will be ignored.
-        :param photon_type: Default None or a string denoting a photon type of interest. (See MCRaT documentation for each photon type)
-            The spectrum will be constructed for only photons of this type.
-        :param fit_spectrum: Default False. Boolean to denote if the spectra collected in each energy bin should be fit
-            with the Band and cutoff power law (COMP) functions. There can be no photon type cuts made for the spectral fits.
-            If set to True, the default energy range for spectral fitting is from 8-40e3 keV (see
-            set_spectral_fit_parameters() method), otherwise an instrument needs to be loaded to change these defaults.
-        :param sample_num: Default 1e4. The number of bootstrap samples that should be taken to determine errors on the
-            fitted spectral parameters
-        :param calc_comv: Default False. Boolean to denote if the energy range cuts should be determined from the lab
-            frame energy of the photons or the comoving frame energy of the photons
-        :param frame: {'source','observer'}
-            Interpretation of time and energy selections.
-        :param output: {'iso','flux'}
-            'iso' produces isotropic-equivalent output.
-            'flux' returns flux-like values per cm^2 (requires z>0).
-        :param integrated: Default None. If None, this is inferred from spectrum_unit:
-            False for differential (erg/s/energy_unit or ct/s/energy_unit),
-            True for integrated (erg/s or ct/s). If not None, it must be
-            consistent with spectrum_unit.
+        Parameters
+        ----------
+        time_start, time_end : float
+            Start and end times (seconds) of the integration interval in
+            the requested `frame`.
+        spectrum_unit : `~astropy.units.Unit`, optional
+            Desired output unit of the spectrum. Differential spectra must
+            include an energy unit in the denominator (e.g. ``erg/s/keV``,
+            ``ct/s/keV``). Integrated spectra must not
+            (e.g. ``erg/s``, ``ct/s``).
+        energy_range : `~astropy.units.Quantity`, optional
+            Two-element array-like ``[E_min, E_max]`` specifying the frame
+            energy range over which to construct the spectrum. Photons outside
+            this range are ignored.
+        delta_energy : `~astropy.units.Quantity`, optional
+            Scalar energy-bin width used to construct logarithmically spaced
+            bins between `energy_range[0]` and `energy_range[1]` if
+            `energy_bins` is `None`.
+        energy_bins : `~astropy.units.Quantity` or None, optional
+            Explicit array of energy-bin edges. If provided, it overrides
+            `energy_range` and `delta_energy`.
+        photon_type : str or None, optional
+            If given, restrict the spectrum to photons of this type.
+        fit_spectrum : bool, optional
+            If `True`, fit Band and COMP models to the counts spectrum using
+            :meth:`spectral_fit`. Only supported for differential count
+            spectra (ct/s/keV).
+        sample_num : int, optional
+            Number of bootstrap samples used to estimate spectral parameter
+            uncertainties.
+        calc_comv : bool, optional
+            If `True`, perform energy cuts in the comoving frame using
+            `get_comv_energies`. Otherwise, cuts are in the lab frame.
+        frame : {'source', 'observer'}, optional
+            Interpretation of `time_start`, `time_end`, and any
+            energy ranges.
+        output : {'iso', 'flux'}, optional
+            If 'iso', return isotropic-equivalent quantities. If 'flux',
+            apply cosmological conversion to flux-like units.
+        integrated : bool or None, optional
+            If `None` (default), inferred from `spectrum_unit`: differential
+            for units with energy in the denominator, integrated otherwise.
+            If not `None`, must be consistent with `spectrum_unit`.
 
-        :return: A dictionary that holds all the energy dependent quantities that were calculated for the spectrum
+        Returns
+        -------
+        spec_dict : dict
+            Dictionary with keys including 'spectrum', 'spectrum_errors',
+            'ph_num', 'num_scatt', 'energy_bin_center', 'theta_observer',
+            'frame', 'output', 'z', and, if Stokes parameters are present,
+            polarization quantities. If `fit_spectrum=True`, best-fit
+            spectral parameters and errors are also included.
         """
 
         frame, output = self._validate_frame_output(frame, output)
@@ -1164,16 +1301,8 @@ class MockObservation(object):
         # Normalize unit
         spectrum_unit = unit.Unit(spectrum_unit)
 
-        # Infer whether there is an energy in the denominator
-        energy_units = [unit.eV, unit.keV, unit.MeV, unit.GeV, unit.TeV, unit.erg]
-
-        energy_power = 0
-        for base, power in zip(spectrum_unit.bases, spectrum_unit.powers):
-            if any([base.is_equivalent(eu) for eu in energy_units]) and power<0:
-                energy_power += power
-
-        # want differential spectrum if there is an energy^-1 factor, integrated otherwise
-        inferred_integrated = (energy_power >= 0)
+        has_per_energy = _has_energy_in_denominator(spectrum_unit)
+        inferred_integrated = not has_per_energy  # True for erg/s, False for erg/s/keV
 
         if integrated is None:
             integrated = inferred_integrated
@@ -1366,21 +1495,38 @@ class MockObservation(object):
     @unit.quantity_input(energy_range=['energy', 'length'])
     def polarization(self, time_start, time_end, photon_type=None, energy_range=None, frame='source'):
         """
-        Calculates the polarization degree, angle, summed stokes parameters and the errors of a set of photons detected
-        in some time interval from time_start to time_end. The set of photons can be further selected by photon type
-        and/or energy range. If `frame='observer'`, time and lab-frame energy cuts are interpreted in observer variables and
-          converted internally to select the appropriate source-frame photons. Returned polarization quantities themselves are dimensionless/angles and are not rescaled by distance.
+        Calculate net polarization over a specified time and energy interval.
 
-        :param time_start: start time in seconds to start accumulating photons to calculate the polarization quantities
-        :param time_end: end time in seconds to stop accumulating photons to calculate the polarization quantities
-        :param photon_type: Default None or a string denoting a photon type of interest. (See MCRaT documentation for each photon type)
-            The spectrum will be constructed for only photons of this type.
-        :param energy_range: None or astropy quantity array of energy bin edges for the energy range of interest. None means that there
-            will be no energy cuts made. If passing in an array the format should be [min, max].
-        :param frame: {'source','observer'}
-            Interpretation of time and energy selections.
+        This method sums Stokes parameters over all selected photons and
+        returns the total Stokes vector, polarization degree, and polarization
+        angle, along with estimated uncertainties following Kislat et al.
+        (2015, Astroparticle Physics, 68, 45).
+        
+        If `frame='observer'`, time and lab-frame energy cuts are interpreted in observer variables and
+        converted internally to select the appropriate source-frame photons. Returned polarization quantities 
+        themselves are dimensionless/angles and are not rescaled by distance.
 
-        :return: A dictionary that contains all the relevant polarization parameters and errors
+        Parameters
+        ----------
+        time_start, time_end : float
+            Start and end times (seconds) of the integration interval in
+            the requested `frame`.
+        photon_type : str or None, optional
+            If given, restrict to photons of the specified type.
+        energy_range : `~astropy.units.Quantity` or None, optional
+            Two-element array-like ``[E_min, E_max]`` specifying the frame
+            energy band. If `None`, no energy cuts are applied unless an
+            `Instrument` with a polarization bandpass is loaded.
+        frame : {'source', 'observer'}, optional
+            Interpretation of `time_start`, `time_end`, and 
+            `energy_range`.
+
+        Returns
+        -------
+        pol_dict : dict
+            Dictionary with Stokes parameters, polarization degree and angle,
+            associated errors, and basic metadata such as `theta_observer`,
+            `frame`, and `z`.
         """
 
         frame = str(frame).lower()
@@ -1436,19 +1582,24 @@ class MockObservation(object):
     def set_spectral_fit_parameters(self, spectral_fit_energy_range=[8, 40e3]*unit.keV, \
                                     approx_gaussian_error_num=10):
         """
-        Sets the spectral parameters for energy ranges that should be fitted with the spectral_fit method.
-        This needs to be set before attempting to do any spectral fits for the class, either in the lightcurve method
-        or the spectrum method.
+        Configure the energy range and photon-count threshold used for
+        spectral fitting.
 
-        If an instrument is loaded, calling this method with no arguments will make the instrument spectral fit parameters
-        the defualt.
+        Parameters
+        ----------
+        spectral_fit_energy_range : `~astropy.units.Quantity`, optional
+            Two-element array-like ``[E_min, E_max]`` giving the
+            energy range over which Band/COMP fits are performed.
+        approx_gaussian_error_num : int, optional
+            Minimum number of photons per energy bin for which Gaussian
+            error propagation is assumed in the fits.
 
-        :param spectral_fit_energy_range: Default [8, 40e3]*unit.keV or an array with astropy quantities. Denotes the min
-            and max energy for which the Band or cutoff powerlaw (COMP) functions should be fit to the spectrum.
-        :param approx_gaussian_error_num: Default 10. The number of photons in a spectral energy bin which allows the code to
-            approximate the errors as gaussian.
-        :return: None
+        Notes
+        -----
+        If an `Instrument` with spectral fit parameters is loaded, calling
+        this method with no arguments adopts those parameters as defaults.
         """
+
         #see if an instrument is loaded with spectral parameters set use them
         if self.is_instrument_loaded and self.instrument_spectral_energy_range is not None:
             self.spectral_fit_energy_range = self.instrument_spectral_energy_range

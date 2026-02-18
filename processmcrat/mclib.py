@@ -590,3 +590,19 @@ def calc_optical_depth(scatt_vs_r):
 	values[idx[:-1]]=tau
 
 	return values
+
+
+def _has_energy_in_denominator(spectrum_unit):
+	"""
+	Return True if there is an energy-like unit with negative power
+	(i.e. in the denominator), e.g. erg / (cm2 s keV), ct / (s keV), etc.
+	"""
+	u_norm = unit.Unit(spectrum_unit)
+
+	energy_units = [unit.eV, unit.keV, unit.MeV, unit.GeV, unit.TeV, unit.erg]
+
+	for base, power in zip(u_norm.bases, u_norm.powers):
+		if any(base.is_equivalent(eu) for eu in energy_units) and (power < 0):
+			return True
+	return False
+

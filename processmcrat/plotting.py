@@ -16,9 +16,12 @@ from astropy.modeling import InputParameterError
 from astropy.units import UnitsError
 from astropy.visualization import quantity_support
 import random
+
 quantity_support()
 
 from .mclib import *
+from .mclib import _has_energy_in_denominator
+
 
 #set some default plotting markers and fonts for all plots here
 _angle_symbols=np.array(['*', 'D', '^', 'P', '8', 's', '<', 'o', '>', 'X', 'd', 'h',  'v', 'p','H'])
@@ -220,10 +223,32 @@ def plot_spectrum(spectrum_dict, photon_num_min=10, plot_polarization=False, plo
         print('There is no fit keyword in the spectrum dictionary to plot the best spectral fit. Make sure that '+\
               'the fit_spectrum key in the method call is set to True.')
 
-    if 'ct' in spectrum_dict['spectrum'][idx].unit.to_string():
-        axarr_spex.set_ylabel('N(' + r'E' + r') (photons s$^{-1}$ keV$^{-1})$', fontsize=14)
+    #if 'ct' in spectrum_dict['spectrum'][idx].unit.to_string():
+    #    axarr_spex.set_ylabel('N(' + r'E' + r') (photons s$^{-1}$ keV$^{-1})$', fontsize=14)
+    #else:
+    #    axarr_spex.set_ylabel(r'L$_E$ ('+spectrum_dict['spectrum'][idx].unit.to_string('latex_inline')+')', fontsize=14)
+
+    spec_unit = spectrum_dict['spectrum'][idx].unit
+    unit_str = spec_unit.to_string('latex_inline')
+
+    # Determine spectrum type
+    is_counts = ('ct' in spec_unit.to_string())  # keep your existing heuristic
+    is_differential = _has_energy_in_denominator(spec_unit)  # True for /keV, False for integrated
+
+    if is_differential:
+        # Per-energy spectrum: N(E) or L_E
+        if is_counts:
+            ylabel = r'$N(E)$ (' + unit_str + r')'
+        else:
+            ylabel = r'$L_E$ (' + unit_str + r')'
     else:
-        axarr_spex.set_ylabel(r'L$_E$ ('+spectrum_dict['spectrum'][idx].unit.to_string('latex_inline')+')', fontsize=14)
+        # Energy-integrated spectrum: N or L
+        if is_counts:
+            ylabel = r'$N$ (' + unit_str + r')'
+        else:
+            ylabel = r'$L$ (' + unit_str + r')'
+
+    axarr_spex.set_ylabel(ylabel, fontsize=14)
 
     if not plot_polarization:
         axarr_spex.set_xlabel(r'E' + ' ('+spectrum_dict['energy_bin_center'].unit.to_string('latex_inline')+')', fontsize=14)
