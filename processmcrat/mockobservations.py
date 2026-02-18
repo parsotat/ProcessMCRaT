@@ -989,7 +989,7 @@ class MockObservation(object):
         return lc_dict
 
     def _energy_iterator(self, time_min, time_max, spectrum_unit, energy_min, energy_max, energy_unit=unit.keV,
-                         photon_type=None, calc_comv=False, frame='source', output='iso'):
+                         photon_type=None, calc_comv=False, frame='source', output='iso', integrated=False):
         """
         Iterates over a range of energies to calculate spectra and energy dependent polarization.
         Normalizes spectrum by the solid angle subtended by the detector to get isotropic equivalent values.
@@ -1010,6 +1010,9 @@ class MockObservation(object):
         :param output: {'iso','flux'}
             'iso' produces isotropic-equivalent output.
             'flux' returns flux-like values per cm^2 (requires z>0).
+        :param integrated: Default False. Boolean to denote if the produced spectrum has differential or integrated units
+            erg/s/energy_unit versus erg/s
+
 
         :return: numpy arrays for the various mock observable quantities of interest.
         """
@@ -1066,6 +1069,10 @@ class MockObservation(object):
                 else:
                     raise UnitsError('Spectrum unit must contain erg or ct.')
 
+                if integrated:
+                    #get rid of inclusion of energy bin width
+                    spectrum[i] *= delta_energy_src[i]
+
                 spectrum_error[i] = (
                         np.sqrt(np.mean(self.detected_photons.weight[idx] ** 2) / np.mean(
                             self.detected_photons.weight[idx]) ** 2)
@@ -1089,34 +1096,40 @@ class MockObservation(object):
         spectrum = spectrum/factor
         spectrum_error = spectrum_error/factor
 
-        # Cosmology conversion to flux
+        # Cosmology conversion for flux depending on the units that the user requested
         if output == 'flux':
             if 'erg' in spectrum_unit.to_string():
-                scale = self._cosmo_energy_spectrum_density_scale(frame)
-            else:
-                # 'ct' counts spectrum is number spectrum per energy
-                scale = self._cosmo_photon_spectrum_scale()
+                if integrated:
+                    scale = self._cosmo_energy_flux_scale()
+                else:
+                    scale = self._cosmo_energy_spectrum_density_scale(frame)
+            else:  # 'ct'
+                if integrated:
+                    scale = self._cosmo_photon_rate_scale()
+                else:
+                    scale = self._cosmo_photon_spectrum_scale()
 
-            spectrum = spectrum * scale
-            spectrum_error = spectrum_error * scale
-
+            spectrum *= scale
+            spectrum_error *= scale
 
         return spectrum, spectrum_error, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err
 
     @unit.quantity_input(energy_range=['energy', 'length'], delta_energy=['energy', 'length'], energy_bins=['energy', 'length'])
     def spectrum(self, time_start, time_end, spectrum_unit=unit.erg / unit.s / unit.keV, energy_range=[10**-7, 10**5]*unit.keV, \
-                 delta_energy=10**(0.1)*unit.keV, energy_bins=None, photon_type=None, fit_spectrum=False, sample_num=1e4, calc_comv=False, frame='source', output='iso'):
+                 delta_energy=10**(0.1)*unit.keV, energy_bins=None, photon_type=None, fit_spectrum=False, sample_num=1e4, calc_comv=False, frame='source', output='iso', integrated=None):
         """
         Calculates the spectrum and other energy-resolved parameters such as polarization for a set time interval.
 
-        This method can also fit the specrum but the details of the spectral fit need to be set before the fitting can
+        This method can also fit the spectrum but the details of the spectral fit need to be set before the fitting can
         be done in this function. This is accomplished by calling the set_spectral_fit_parameters() method. See the
         docstring for this method to see what the default values are.
 
         :param time_start: start time in seconds to start accumulating photons to calculate the spectrum
         :param time_end: end time in seconds to stop accumulating photons to calculate the spectrum
         :param spectrum_unit: Default unit.erg / unit.s / unit.keV or astropy unit of the constructed spectrum.
-            The units can only be erg/s/energy_unit or counts/s/energy_unit as of now.
+            Differential spectra should have an energy unit in the denominator
+            (e.g. erg/s/keV, ct/s/keV). Integrated spectra should not
+            (e.g. erg/s, ct/s).
         :param energy_range: Default [10**-7, 10**5]*unit.keV or astropy quantity array of energy bin edges for the
             energy range of interest. The format of the array should be [min, max]. This will be the min energy range of the spectrum
             and the max energy of the spectrum. Photons with energies outside of this range will be ignored.
@@ -1138,21 +1151,58 @@ class MockObservation(object):
         :param output: {'iso','flux'}
             'iso' produces isotropic-equivalent output.
             'flux' returns flux-like values per cm^2 (requires z>0).
+        :param integrated: Default None. If None, this is inferred from spectrum_unit:
+            False for differential (erg/s/energy_unit or ct/s/energy_unit),
+            True for integrated (erg/s or ct/s). If not None, it must be
+            consistent with spectrum_unit.
 
-        :return: A dicgionary that holds all the energy dependednt quantities that were calculated for the spectrum
+        :return: A dictionary that holds all the energy dependent quantities that were calculated for the spectrum
         """
 
         frame, output = self._validate_frame_output(frame, output)
 
-        if ('erg' not in spectrum_unit.to_string()) & ('ct' not in spectrum_unit.to_string()):
-            raise UnitsError(
-                'The spectrum unit can only be set as erg/s/energy_unit or counts/s/energy_unit currently.')
+        # Normalize unit
+        spectrum_unit = unit.Unit(spectrum_unit)
+
+        # Infer whether there is an energy in the denominator
+        energy_units = [unit.eV, unit.keV, unit.MeV, unit.GeV, unit.TeV, unit.erg]
+
+        energy_power = 0
+        for base, power in zip(spectrum_unit.bases, spectrum_unit.powers):
+            if any([base.is_equivalent(eu) for eu in energy_units]) and power<0:
+                energy_power += power
+
+        # want differential spectrum if there is an energy^-1 factor, integrated otherwise
+        inferred_integrated = (energy_power >= 0)
+
+        if integrated is None:
+            integrated = inferred_integrated
+        else:
+            # Enforce consistency if user explicitly passed integrated
+            if integrated != inferred_integrated:
+                raise UnitsError(
+                    "Inconsistent spectrum_unit and integrated flag. "
+                    "Differential spectra must have units like erg/s/keV or ct/s/keV; "
+                    "integrated spectra must have units like erg/s or ct/s."
+                )
+
+        if integrated:
+            # Expect erg/s or ct/s–style units
+            if ('erg' not in spectrum_unit.to_string()) and ('ct' not in spectrum_unit.to_string()):
+                raise UnitsError("For integrated=True, spectrum_unit must be erg/s or ct/s.")
+        else:
+            # Original constraint: must be erg/s/E or ct/s/E
+            if ('erg' not in spectrum_unit.to_string()) and ('ct' not in spectrum_unit.to_string()):
+                raise UnitsError("Spectrum unit must be erg/s/energy_unit or counts/s/energy_unit for differential spectra.")
 
         if energy_range.unit != delta_energy.unit:
             raise UnitsError('The units of the energy range and the energy bin sizes have to match.')
             
         if (np.sum(self.detected_photons.comv_p0) == 0) and calc_comv:
             raise InputParameterError('The comoving photon data has not been loaded to produce a comoving spectrum.')
+
+        if fit_spectrum and integrated:
+            raise ValueError("fit_spectrum=True is only supported for differential spectra (ct/s/keV or erg/s/keV).")
 
 
         # Instrument defaults (interpretation: in the same frame as this call)
@@ -1194,7 +1244,7 @@ class MockObservation(object):
             self._energy_iterator(
                 time_start, time_end, spectrum_unit, energy_min, energy_max,
                 energy_unit=energy_unit_use, photon_type=photon_type, calc_comv=calc_comv,
-                frame=frame, output=output
+                frame=frame, output=output, integrated=integrated
             )
 
         # Convert energy axis back to requested frame for reporting (lab frame only)
