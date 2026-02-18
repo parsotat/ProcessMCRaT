@@ -42,7 +42,7 @@ class ObservedPhotonList(PhotonList):
 
     This extends :class:`processmcrat.PhotonList` with an additional
     `detection_time` attribute giving the time each photon would be
-    recorded by a virtual detector at a fixed radius and viewing angle.[file:12]
+    recorded by a virtual detector at a fixed radius and viewing angle.
 
     Parameters
     ----------
@@ -63,7 +63,7 @@ class ObservedPhotonList(PhotonList):
     s0, s1, s2, s3 : array-like or `~astropy.units.Quantity`, optional
         Stokes parameters for polarized simulations.
     photon_type : array-like, optional
-        Photon type flag as defined in the MCRaT documentation.[file:12]
+        Photon type flag as defined in the MCRaT documentation.
     """
 
     def __init__(self, r0, r1, r2, p0, p1, p2, p3, weight, scatterings, file_index, t_detect, comv_p0=None,
@@ -105,7 +105,7 @@ class Instrument(object):
     An `Instrument` encodes the energy ranges used for:
     - Spectral calculations and spectral fitting.
     - Light-curve calculations.
-    - Polarization calculations.[file:12]
+    - Polarization calculations.
 
     Once created, an `Instrument` can be loaded into a `MockObservation`
     instance via :meth:`MockObservation.load_instrument`, after which its
@@ -116,7 +116,7 @@ class Instrument(object):
     def __init__(self, name='default instrument', spectral_energy_range=None, lightcurve_energy_range=None,\
                  polarization_energy_range=None):
         """
-        Create an instrument definition with optional bandpasses.[file:12]
+        Create an instrument definition with optional bandpasses.
 
         Parameters
         ----------
@@ -178,7 +178,7 @@ class MockObservation(object):
             ``hydrosim_dim == 3``.
         acceptancephi_observer : float, optional
             Full opening angle of the azimuthal acceptance cone (degrees),
-            used only in 3D simulations.[file:12]
+            used only in 3D simulations.
         mcratsimload_obj : `McratSimLoad`, optional
             Loaded MCRaT data frame to be used as the source photon list.
             If provided, photons are filtered and converted into an
@@ -379,9 +379,9 @@ class MockObservation(object):
             return np.asarray(t) * self._one_plus_z
         return np.asarray(t)
 
-    def _energy_range_to_source(self, energy_range, frame):
+    def _energy_to_source(self, energy_range, frame):
         """
-        Convert an energy range [Emin, Emax] from requested frame to source frame.
+        Convert an energy array [Emin, Emax] from requested frame to source frame.
 
         Notes
         -----
@@ -396,15 +396,7 @@ class MockObservation(object):
             return energy_range * self._one_plus_z
         return energy_range
 
-    def _energy_bins_to_source(self, energy_bins, frame):
-        """Convert custom energy bin edges from requested frame to source frame."""
-        if energy_bins is None:
-            return None
-        if frame == 'observer':
-            return energy_bins * self._one_plus_z
-        return energy_bins
-
-    def _energy_to_observer_axis(self, energy_vals, frame):
+    def _energy_to_observer(self, energy_vals, frame):
         """Convert energy axis values from source to requested frame."""
         if frame == 'observer':
             return np.asarray(energy_vals) / self._one_plus_z
@@ -651,11 +643,11 @@ class MockObservation(object):
     def _select_photons(self, times, photon_type=None, energy_range=None, energy_unit=unit.keV, calc_comv=False, frame='source'):
         """
         Select photons in a given time and energy interval, with optional
-        filtering by photon type.[file:12]
+        filtering by photon type.
 
         Time and (lab-frame) energy cuts can be specified either in the
         source frame or the observer frame. Internally, all selections are
-        performed in the source frame.[file:12]
+        performed in the source frame.
 
         Parameters
         ----------
@@ -696,7 +688,7 @@ class MockObservation(object):
         # Energy selection: only apply cosmological conversion for lab-frame energies
         e_range_src = energy_range
         if (energy_range is not None) and (not calc_comv):
-            e_range_src = self._energy_range_to_source(energy_range, frame)
+            e_range_src = self._energy_to_source(energy_range, frame)
 
         if e_range_src is not None:
             if calc_comv:
@@ -745,7 +737,7 @@ class MockObservation(object):
                        spectrum_delta_energy=1.25, spectrum_energy_unit=unit.keV, spectral_sample_num=1e3, frame='source', output='iso'):
         """
         Iterate over time bins and compute light-curve and time-resolved
-        polarization (and optionally spectra) in each bin.[file:12]
+        polarization (and optionally spectra) in each bin.
 
         See Also
         --------
@@ -1076,6 +1068,11 @@ class MockObservation(object):
                                   energy_unit=energy_unit, fit_spectrum=fit_spectrum,
                                   spectral_sample_num=spectral_sample_num, frame=frame, output=output)
 
+        #if output= flux add cm^-2 to the lc_unit
+        if output == 'flux':
+            lc_unit /= unit.cm**2
+
+
         # return lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use, times
         lc_dict = dict(lightcurve=lc * lc_unit, lightcurve_errors=lc_err * lc_unit,
                        ph_num=ph_num * unit.dimensionless_unscaled, \
@@ -1137,11 +1134,12 @@ class MockObservation(object):
         tmin_src, tmax_src = t_src[0], t_src[1]
 
         # Convert energy bounds to source frame (lab energies only)
+        # the energy bin widths are different in the source versus observer frames
         e_min_src = np.asarray(energy_min, dtype=float)
         e_max_src = np.asarray(energy_max, dtype=float)
         if (frame == 'observer') and (not calc_comv):
-            e_min_src = e_min_src * self._one_plus_z
-            e_max_src = e_max_src * self._one_plus_z
+            e_min_src = self._energy_to_source(e_min_src, frame=frame)
+            e_max_src = self._energy_to_source(e_max_src, frame=frame)
 
         delta_energy_src = e_max_src - e_min_src
         delta_t_src = (tmax_src - tmin_src)
@@ -1161,6 +1159,7 @@ class MockObservation(object):
         ph_num = np.zeros(e_max_src.size)
 
         for i in range(e_max_src.size):
+            #select_photons converts the times to
             idx = self._select_photons(
                 [tmin_src, tmax_src],
                 photon_type=photon_type,
@@ -1343,32 +1342,23 @@ class MockObservation(object):
             energy_unit_use = energy_range.unit
             energy_range_vals = np.asarray(energy_range.value, dtype=float)
 
-        # Convert energy range/bins to source frame if needed (lab frame only)
-        if (frame == 'observer') and (not calc_comv):
-            energy_range_vals_src = energy_range_vals * self._one_plus_z
-            delta_energy_src = delta_energy.value * self._one_plus_z
-        else:
-            energy_range_vals_src = energy_range_vals
-            delta_energy_src = delta_energy.value
-
         # Construct energy bins in source frame
         if energy_bins is None:
-            log_energy_range = np.log10(energy_range_vals_src)
-            delta_log_energy = np.log10(delta_energy_src)
+            log_energy_range = np.log10(energy_range_vals)
+            delta_log_energy = np.log10(delta_energy.value)
 
             energy_min = 10 ** np.arange(log_energy_range[0], log_energy_range[1], delta_log_energy)
             energy_max = energy_min * 10 ** delta_log_energy
             energy_bin_center = np.sqrt(energy_min * energy_max)
         else:
-            # energy_bins are provided in requested frame -> convert to source frame (lab frame only)
+            # energy_bins are provided in requested frame
             energy_bins_use = energy_bins.to(energy_unit_use).value
-            if (frame == 'observer') and (not calc_comv):
-                energy_bins_use = energy_bins_use * self._one_plus_z
 
             energy_min = energy_bins_use[:-1].copy()
             energy_max = energy_bins_use[1:].copy()
             energy_bin_center = energy_min + 0.5 * (energy_max - energy_min)
 
+        #The conversions to source frame and selections in that frame are done within this method
         spectrum, spectrum_error, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err = \
             self._energy_iterator(
                 time_start, time_end, spectrum_unit, energy_min, energy_max,
@@ -1376,10 +1366,8 @@ class MockObservation(object):
                 frame=frame, output=output, integrated=integrated
             )
 
-        # Convert energy axis back to requested frame for reporting (lab frame only)
+        # The output energy bin centers are in whatever frame the user has specified
         energy_bin_center_out = energy_bin_center
-        if (frame == 'observer') and (not calc_comv):
-            energy_bin_center_out = self._energy_to_observer_axis(energy_bin_center, frame='observer')
 
         # Fit spectrum ( requires counts spectrum)
         fit, fit_errors, model_use = np.zeros(4) * np.nan, np.zeros(3) * np.nan, ''
@@ -1390,6 +1378,10 @@ class MockObservation(object):
             )
         elif fit_spectrum:
             raise ValueError('The units of the spectrum needs to be ct/s/energy_unit to fit the spectrum.')
+
+        #if output= flux add cm^-2 to the spectrum unit
+        if output == 'flux':
+            spectrum_unit /= unit.cm**2
 
         spec_dict = dict(
             spectrum=spectrum * spectrum_unit,
