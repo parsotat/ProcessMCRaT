@@ -981,7 +981,7 @@ class MockObservation(object):
             energy_range: Optional[Sequence[float]] = None,
             energy_unit: unit.Unit = unit.keV,
             fit_spectrum: bool = False,
-            spectrum_energy_range: Optional[Sequence[float]] = None,
+            spectrum_energy_range: Optional[Sequence[float]] = [10**-7, 10**5],
             spectrum_delta_energy: float = 1.25,
             spectrum_energy_unit: unit.Unit = unit.keV,
             spectral_sample_num: int = 10 ** 3,
@@ -2251,11 +2251,18 @@ class MockObservation(object):
         )
 
         if idx[0].size > 4:
-            spectrum = spectrum[idx]
-            spectrum_error = spectrum_error[idx]
-            energy_bin_center = energy_bin_center[idx]
-            normalization = np.trapz(spectrum, x=energy_bin_center)
+            spectrum = spectrum[idx].copy()
+            spectrum_error = spectrum_error[idx].copy()
+            energy_bin_center = energy_bin_center[idx].copy()
+
+            orig_normalization = np.trapz(spectrum, x=energy_bin_center)
+
+            spectrum /= orig_normalization
+            spectrum_error /= orig_normalization
+            normalization=1
+
             data_pts = spectrum.size
+            ep_guess=energy_bin_center[spectrum.argmax()]
 
             # test the Band function fit first and make sure that the fitted energy cant be < 0
             if normalization / spectrum.max() > 5:
@@ -2268,7 +2275,7 @@ class MockObservation(object):
                     energy_bin_center,
                     spectrum,
                     sigma=spectrum_error,
-                    p0=[0.3, -5, 100, normalization],
+                    p0=[0.3, -5, ep_guess, normalization],
                     maxfev=max_fev,
                 )
             except RuntimeError as e:
@@ -2278,7 +2285,7 @@ class MockObservation(object):
                     energy_bin_center,
                     spectrum,
                     sigma=spectrum_error,
-                    p0=[0.3, -5, 100, normalization],
+                    p0=[0.3, -5, ep_guess, normalization],
                     maxfev=max_fev,
                 )
 
@@ -2288,7 +2295,7 @@ class MockObservation(object):
                     energy_bin_center,
                     spectrum,
                     sigma=spectrum_error,
-                    p0=[0.3, -5, 100, normalization],
+                    p0=[0.3, -5, ep_guess, normalization],
                     maxfev=max_fev,
                     bounds=([-np.inf, -np.inf, 0, 0], [np.inf, np.inf, np.inf, np.inf]),
                 )
@@ -2314,7 +2321,7 @@ class MockObservation(object):
                 energy_bin_center,
                 spectrum,
                 sigma=spectrum_error,
-                p0=[0.3, 100, normalization],
+                p0=[0.3, ep_guess, normalization],
             )
             if comp_fit[1] < 0:
                 comp_fit, comp_matrice = curve_fit(
@@ -2322,7 +2329,7 @@ class MockObservation(object):
                     energy_bin_center,
                     spectrum,
                     sigma=spectrum_error,
-                    p0=[0.3, 100, normalization],
+                    p0=[0.3, ep_guess, normalization],
                     bounds=([-np.inf, 0, 0], [np.inf, np.inf, np.inf]),
                 )
 
@@ -2413,6 +2420,7 @@ class MockObservation(object):
                         ):
                             is_large_error = True
 
+
                 else:
                     avg_fit, fit_errors = bootstrap_parameters(
                         energy_bin_center,
@@ -2430,6 +2438,9 @@ class MockObservation(object):
                             np.abs(3 * best_fit[i])
                         ):
                             is_large_error = True
+
+                # restore the normalization
+                best_fit[3] *= orig_normalization
 
                 # print(best_fit, fit_errors, model_use) #can get really large errors so in processing output need to deal with that
 
