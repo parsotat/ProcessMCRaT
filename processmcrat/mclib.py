@@ -3,6 +3,9 @@ Basic library for processing MCRaT simulation data.
 Written by Tyler Parsotan @ OregonState
 
 """
+from __future__ import annotations
+
+from typing import Any, Callable, Optional, Sequence, Tuple, Union
 
 import numpy as np
 from astropy import constants as const
@@ -10,10 +13,16 @@ from astropy import units as unit
 from astropy.modeling import InputParameterError
 from scipy.optimize import curve_fit
 
-
+from ._types import FloatArray, QuantityLike
 def band_function(
-    energies, alpha, beta, break_energy, normalization, energy_unit=unit.keV
-):
+    energies: QuantityLike,
+    alpha: float,
+    beta: float,
+    break_energy: Union[float, unit.Quantity],
+    normalization: Union[float, unit.Quantity],
+    energy_unit: unit.Unit = unit.keV,
+) -> FloatArray:
+
     """
     Calculates the Band model for a range of energies using specified alpha, break energy, and normalization parameters
 
@@ -56,7 +65,12 @@ def band_function(
     return model
 
 
-def wien_function(energies, temp, normalization, energy_unit=unit.keV):
+def wien_function(
+    energies: QuantityLike,
+    temp: Union[float, unit.Quantity],
+    normalization: Union[float, unit.Quantity],
+    energy_unit: unit.Unit = unit.keV,
+) -> FloatArray:
     """
     Calculates the Wien model for a range of energies using specified temperature and normalization parameters
 
@@ -93,7 +107,12 @@ def wien_function(energies, temp, normalization, energy_unit=unit.keV):
     return model
 
 
-def blackbody_function(energies, temp, normalization, energy_unit=unit.keV):
+def blackbody_function(
+    energies: QuantityLike,
+    temp: Union[float, unit.Quantity],
+    normalization: Union[float, unit.Quantity],
+    energy_unit: unit.Unit = unit.keV,
+) -> FloatArray:
     """
     Calculates the blackbody model for a range of energies using specified temperature and normalization parameters
 
@@ -129,10 +148,14 @@ def blackbody_function(energies, temp, normalization, energy_unit=unit.keV):
 
     return model
 
-
 def comptonized_function(
-    energies, alpha, break_energy, normalization, energy_unit=unit.keV
-):
+    energies: QuantityLike,
+    alpha: float,
+    break_energy: Union[float, unit.Quantity],
+    normalization: Union[float, unit.Quantity],
+    energy_unit: unit.Unit = unit.keV,
+) -> FloatArray:
+
     """
     Calculates the comptonized (COMP) model for a range of energies using specified alpha, break energy, and normalization parameters
 
@@ -165,7 +188,10 @@ def comptonized_function(
     return model
 
 
-def goodman_function(energy_maximum, spectrum_maximum):
+def goodman_function(
+    energy_maximum: float,
+    spectrum_maximum: float,
+) -> Tuple[FloatArray, FloatArray]:
     """
     Returns Goodman's scalable spherical explosion spectra to compare against a spectra acquired by a
     spherical explosion run in MCRAT. To compare this to simulation data, the simulation spectrum needs to be in units
@@ -240,7 +266,14 @@ def goodman_function(energy_maximum, spectrum_maximum):
     return goodman_energy_shift, goodman_spectrum_shift
 
 
-def bootstrap_parameters(x, y, yerr, function, best_fit, sample_num=1e4):
+def bootstrap_parameters(
+    x: FloatArray,
+    y: FloatArray,
+    yerr: FloatArray,
+    function: Callable[..., FloatArray],
+    best_fit: FloatArray,
+    sample_num: Union[int, float] = 1e4,
+) -> Tuple[FloatArray, FloatArray]:
     """
     Conducts the bootstrapping of the spectral fit to a given spectrum in order to get the errors on the
     parameters of the fitting function.
@@ -268,7 +301,12 @@ def bootstrap_parameters(x, y, yerr, function, best_fit, sample_num=1e4):
     return np.mean(parameters, axis=1), np.std(parameters, axis=1)
 
 
-def calc_epk_error(alpha, break_energy, alpha_error=None, break_energy_error=None):
+def calc_epk_error(
+    alpha: FloatArray,
+    break_energy: FloatArray,
+    alpha_error: Optional[FloatArray] = None,
+    break_energy_error: Optional[FloatArray] = None,
+) -> Tuple[FloatArray, Union[FloatArray, float]]:
     """
     Function that calculates the spectral Epk from a spectral fit and the errors on Epk if the errors are not set to None
 
@@ -290,7 +328,7 @@ def calc_epk_error(alpha, break_energy, alpha_error=None, break_energy_error=Non
     return epk, epk_error
 
 
-def get_FERMI_best_data():
+def get_FERMI_best_data() -> FloatArray:
     """
     A function to acquire data about the FERMI Best GRB sample, as is saved in the file named FERMI_BEST_GRB.dat included
     with the ProcessMCRaT python package. The data is from Yu et al. (2016).
@@ -320,7 +358,7 @@ def get_FERMI_best_data():
     return parameters
 
 
-def get_yonetoku_relationship(energies):
+def get_yonetoku_relationship(energies: FloatArray) -> FloatArray:
     """
     Returns the Yonetoku relationship for a given set of energies. The original paper scaled L_iso by 10^52 and we undo that
     here.
@@ -331,7 +369,7 @@ def get_yonetoku_relationship(energies):
     return 1e52 * (2.34e-5) * energies**2
 
 
-def get_yonetoku_data():
+def get_yonetoku_data() -> Tuple[FloatArray, FloatArray, FloatArray, FloatArray]:
     """
     Gets the list of observed GRBs taken from Nava et al. (2012) and gets their values and errors on the Yonetoku plane
 
@@ -374,7 +412,21 @@ def get_yonetoku_data():
     return E_p, E_p_err, L_iso, L_iso_err
 
 
-def calc_yonetoku_values(spectra_list, lightcurve_list, polarization_list=None):
+def calc_yonetoku_values(
+    spectra_list: Sequence[dict[str, Any]],
+    lightcurve_list: Sequence[dict[str, Any]],
+    polarization_list: Optional[Sequence[dict[str, Any]]] = None,
+) -> Tuple[
+    FloatArray,
+    FloatArray,
+    FloatArray,
+    FloatArray,
+    FloatArray,
+    FloatArray,
+    FloatArray,
+    FloatArray,
+    FloatArray,
+]:
     """
     Function that takes a list of spectra and lightcurve dictionaries and calculated the appropriate values for
     where the mock observations would lie on the Yonetoku relationship. The lists are typically observations that correspond to
@@ -450,7 +502,9 @@ def calc_yonetoku_values(spectra_list, lightcurve_list, polarization_list=None):
     )
 
 
-def get_golenetskii_relationship(value="o"):
+def get_golenetskii_relationship(
+    value: str = "o",
+) -> Tuple[FloatArray, FloatArray]:
     """
     Return the golenetskii relationship or it's 2 sigma dispersion as given by Lu et al. (2012).
 
@@ -478,7 +532,9 @@ def get_golenetskii_relationship(value="o"):
     return 10**x, 10**y
 
 
-def get_amati_relationship(value="o"):
+def get_amati_relationship(
+    value: str = "o",
+) -> Tuple[FloatArray, FloatArray]:
     """
     Return the Amati relationship or it's 1 sigma dispersion as given by Tsutsui et al. (2009).
 
@@ -504,7 +560,10 @@ def get_amati_relationship(value="o"):
     return 1e52 * 10**x, 10**y
 
 
-def calc_amati_values(spectra_list, lightcurve_list):
+def calc_amati_values(
+    spectra_list: Sequence[dict[str, Any]],
+    lightcurve_list: Sequence[dict[str, Any]],
+) -> Tuple[FloatArray, FloatArray, FloatArray, FloatArray, FloatArray]:
     """
     Calculates the mock observed Amati values: isotropic energies and time integrated spectral peak energy for a list of
     mock observed spectra and lightcurves.
@@ -545,7 +604,11 @@ def calc_amati_values(spectra_list, lightcurve_list):
     return E_iso_sim, E_iso_err_sim, E_p_sim, E_p_err_sim, angles
 
 
-def lc_time_to_radius(frame, fps, time):
+def lc_time_to_radius(
+    frame: float,
+    fps: float,
+    time: float,
+) -> float:
     """
     Converts from a time of interest to the radius in the outflow that would be producing the emission at that point in
     time. This isn't the full equal arrival time surface since it doesnt take the location of the observer into account.
@@ -560,7 +623,13 @@ def lc_time_to_radius(frame, fps, time):
     return ((frame / fps) - time) * const.c.cgs.value
 
 
-def calc_line_of_sight(theta_observer, x0_min, x0_max, x1_min, x1_max):
+def calc_line_of_sight(
+    theta_observer: float,
+    x0_min: float,
+    x0_max: float,
+    x1_min: float,
+    x1_max: float,
+) -> Tuple[FloatArray, FloatArray]:
     """
     Calculates the x and y values for the line of sight of a specified observer from where they would be located (at infinity)
     to the central engine.
@@ -579,10 +648,16 @@ def calc_line_of_sight(theta_observer, x0_min, x0_max, x1_min, x1_max):
 
     return x_range[idx], y_angle[idx]
 
-
 def calc_equal_arrival_time_surface(
-    theta_observer, frame, fps, x0_min, x0_max, time, individual_point=None
-):
+    theta_observer: float,
+    frame: float,
+    fps: float,
+    x0_min: float,
+    x0_max: float,
+    time: float,
+    individual_point: Optional[float] = None,
+) -> Tuple[Union[FloatArray, float], Union[FloatArray, float]]:
+
     """
     Calculate the equal arrival time surface for a given time in the light curve. This function works for either
     determining the full line that denotes the surface for a given time, from a specified xmin to xmax, or it can be
@@ -614,7 +689,7 @@ def calc_equal_arrival_time_surface(
     return x_range, y_range
 
 
-def calc_photon_temp(comov_energy):
+def calc_photon_temp(comov_energy: unit.Quantity) -> unit.Quantity:
     """
     Assuming thermal equilibrium, calculate the effective photon temperature based off of the comoving energy.
 
@@ -625,7 +700,10 @@ def calc_photon_temp(comov_energy):
     return comov_energy / (3 * const.k_B.cgs)
 
 
-def lorentzBoostVectorized(boost, P_ph):
+def lorentzBoostVectorized(
+    boost: FloatArray,
+    P_ph: FloatArray,
+) -> FloatArray:
     """
     Vectorized way to get the lorentz boosted photon four momenta.
     :param boost: (3,n)  numpy array where the first dimension correponds to the fluid velocity components (always 3)
@@ -675,7 +753,7 @@ def lorentzBoostVectorized(boost, P_ph):
     return save_result
 
 
-def zero_norm(P):
+def zero_norm(P: FloatArray) -> FloatArray:
     """
     Ensures that photon four momenta are zero normed. This assumes that the photon energy is correct and adjusts the
     directional cosines to make the coordinate 4 momenta be zero norned with the energy.
@@ -702,7 +780,7 @@ def zero_norm(P):
     return P
 
 
-def calc_optical_depth(scatt_vs_r):
+def calc_optical_depth(scatt_vs_r: FloatArray) -> FloatArray:
     """
     Calculates the optical depth traversed by a set of photons.
 
@@ -724,7 +802,9 @@ def calc_optical_depth(scatt_vs_r):
     return values
 
 
-def _has_energy_in_denominator(spectrum_unit):
+def _has_energy_in_denominator(
+    spectrum_unit: Union[unit.Unit, str],
+) -> bool:
     """
     Return True if there is an energy-like unit with negative power
     (i.e. in the denominator), e.g. erg / (cm2 s keV), ct / (s keV), etc.
