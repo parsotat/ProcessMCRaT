@@ -22,15 +22,15 @@ MockObservation
 
 import numpy as np
 import scipy.stats as ss
+from astropy import constants as const
+from astropy import units as unit
+from astropy.cosmology import FlatLambdaCDM, Planck18
+from astropy.modeling import InputParameterError
+from astropy.stats import bayesian_blocks
+from astropy.units import UnitsError
 from scipy.optimize import curve_fit
 
-from processmcrat import PhotonList, McratSimLoad, curdir
-from astropy import constants as const
-from astropy.stats import bayesian_blocks
-from astropy import units as unit
-from astropy.units import UnitsError
-from astropy.modeling import InputParameterError
-from astropy.cosmology import Planck18, FlatLambdaCDM
+from processmcrat import McratSimLoad, PhotonList, curdir
 
 from .mclib import *
 from .mclib import _has_energy_in_denominator
@@ -66,9 +66,29 @@ class ObservedPhotonList(PhotonList):
         Photon type flag as defined in the MCRaT documentation.
     """
 
-    def __init__(self, r0, r1, r2, p0, p1, p2, p3, weight, scatterings, file_index, t_detect, comv_p0=None,
-                 comv_p1=None, comv_p2=None, \
-                 comv_p3=None, s0=None, s1=None, s2=None, s3=None, photon_type=None):
+    def __init__(
+        self,
+        r0,
+        r1,
+        r2,
+        p0,
+        p1,
+        p2,
+        p3,
+        weight,
+        scatterings,
+        file_index,
+        t_detect,
+        comv_p0=None,
+        comv_p1=None,
+        comv_p2=None,
+        comv_p3=None,
+        s0=None,
+        s1=None,
+        s2=None,
+        s3=None,
+        photon_type=None,
+    ):
         """
         Creates a list of photons that have been mock detected by a specified observer.
 
@@ -93,8 +113,27 @@ class ObservedPhotonList(PhotonList):
         :param s3: Default None or numpy/astropy quantity array of the photons' stokes s3 parameter.
         :param photon_type: Default None or numpy/astropy quantity array of the photons' type (see MCRaT documentation for each photon type)
         """
-        super().__init__(r0, r1, r2, p0, p1, p2, p3, weight, scatterings, file_index, comv_p0=comv_p0, comv_p1=comv_p1, \
-                         comv_p2=comv_p2, comv_p3=comv_p3, s0=s0, s1=s1, s2=s2, s3=s3, photon_type=photon_type)
+        super().__init__(
+            r0,
+            r1,
+            r2,
+            p0,
+            p1,
+            p2,
+            p3,
+            weight,
+            scatterings,
+            file_index,
+            comv_p0=comv_p0,
+            comv_p1=comv_p1,
+            comv_p2=comv_p2,
+            comv_p3=comv_p3,
+            s0=s0,
+            s1=s1,
+            s2=s2,
+            s3=s3,
+            photon_type=photon_type,
+        )
         self.detection_time = t_detect
 
 
@@ -112,9 +151,18 @@ class Instrument(object):
     energy ranges are used as defaults for the corresponding methods.
     """
 
-    @unit.quantity_input(spectral_energy_range=['energy','length'], lightcurve_energy_range=['energy','length'], polarization_energy_range=['energy','length'])
-    def __init__(self, name='default instrument', spectral_energy_range=None, lightcurve_energy_range=None,\
-                 polarization_energy_range=None):
+    @unit.quantity_input(
+        spectral_energy_range=["energy", "length"],
+        lightcurve_energy_range=["energy", "length"],
+        polarization_energy_range=["energy", "length"],
+    )
+    def __init__(
+        self,
+        name="default instrument",
+        spectral_energy_range=None,
+        lightcurve_energy_range=None,
+        polarization_energy_range=None,
+    ):
         """
         Create an instrument definition with optional bandpasses.
 
@@ -138,16 +186,29 @@ class Instrument(object):
 
         self.name = name
         self.spectral_energy_range = spectral_energy_range
-        #self.spectral_energy_unit = spectral_energy_unit
+        # self.spectral_energy_unit = spectral_energy_unit
         self.lightcurve_energy_range = lightcurve_energy_range
-        #self.lightcurve_energy_unit = lightcurve_energy_unit
+        # self.lightcurve_energy_unit = lightcurve_energy_unit
         self.polarization_energy_range = polarization_energy_range
-        #self.polarization_energy_unit = polarization_energy_unit
+        # self.polarization_energy_unit = polarization_energy_unit
 
 
 class MockObservation(object):
-    def __init__(self, theta_observer, acceptancetheta_observer, r_observer, frames_per_sec, hydrosim_dim=2,
-                 phi_observer=0, acceptancephi_observer=0, mcratsimload_obj=None, id=None, directory=None, z=0.0, cosmology=Planck18):
+    def __init__(
+        self,
+        theta_observer,
+        acceptancetheta_observer,
+        r_observer,
+        frames_per_sec,
+        hydrosim_dim=2,
+        phi_observer=0,
+        acceptancephi_observer=0,
+        mcratsimload_obj=None,
+        id=None,
+        directory=None,
+        z=0.0,
+        cosmology=Planck18,
+    ):
         """
         Construct a mock observation for a given MCRaT simulation output.
 
@@ -197,12 +258,12 @@ class MockObservation(object):
             `astropy.cosmology.Planck18`.
         """
 
-
-
         self.theta_observer = theta_observer
         self.acceptancetheta_observer = acceptancetheta_observer
-        if (phi_observer<0.0 or phi_observer>360.0):
-            self.phi_observer = (phi_observer+ 360) % 360 #put it in domain of 0-360 degrees
+        if phi_observer < 0.0 or phi_observer > 360.0:
+            self.phi_observer = (
+                phi_observer + 360
+            ) % 360  # put it in domain of 0-360 degrees
         else:
             self.phi_observer = phi_observer
         self.acceptancephi_observer = acceptancephi_observer
@@ -223,12 +284,14 @@ class MockObservation(object):
             loaded_photons = mcratsimload_obj.loaded_photons
 
             # test if the photon with the maximum radius is at a larger distance than the observer distance
-            r_max=loaded_photons.get_spherical_coordinates(hydrosim_dim)[0].max()
+            r_max = loaded_photons.get_spherical_coordinates(hydrosim_dim)[0].max()
 
-            if r_max>r_observer:
-                raise ValueError('The observer needs to be located further than the location of the furthest photon in \
-                the simulation which has a radius of %e.'%(r_max))
-
+            if r_max > r_observer:
+                raise ValueError(
+                    "The observer needs to be located further than the location of the furthest photon in \
+                the simulation which has a radius of %e."
+                    % (r_max)
+                )
 
             """ old way of calculating detection times
             # calculate projection of photons position vector onto vector in the observer's direction
@@ -259,73 +322,146 @@ class MockObservation(object):
             detection_times = np.abs(photon_travel_time) + frame_time - (self.r_observer / const.c.cgs.value)
             """
 
-            #calculate observer coordinates based on inputs from user and set up photon quantities to be in 2D or full 3D
-            if hydrosim_dim ==2:
-                observer_position = self.r_observer * np.array([np.sin(np.deg2rad(self.theta_observer)), \
-                                                                np.cos(np.deg2rad(self.theta_observer))])
-                photon_position = np.array([np.sqrt(loaded_photons.r0 ** 2 + loaded_photons.r1 ** 2), loaded_photons.r2])
-                photon_velocity = np.array([np.sqrt(loaded_photons.p1 ** 2 + loaded_photons.p2 ** 2), loaded_photons.p3])\
-                                  * const.c.cgs.value / loaded_photons.p0
-                photon_theta_velocity = np.rad2deg(np.arctan2(photon_velocity[0], photon_velocity[1]))
+            # calculate observer coordinates based on inputs from user and set up photon quantities to be in 2D or full 3D
+            if hydrosim_dim == 2:
+                observer_position = self.r_observer * np.array(
+                    [
+                        np.sin(np.deg2rad(self.theta_observer)),
+                        np.cos(np.deg2rad(self.theta_observer)),
+                    ]
+                )
+                photon_position = np.array(
+                    [
+                        np.sqrt(loaded_photons.r0**2 + loaded_photons.r1**2),
+                        loaded_photons.r2,
+                    ]
+                )
+                photon_velocity = (
+                    np.array(
+                        [
+                            np.sqrt(loaded_photons.p1**2 + loaded_photons.p2**2),
+                            loaded_photons.p3,
+                        ]
+                    )
+                    * const.c.cgs.value
+                    / loaded_photons.p0
+                )
+                photon_theta_velocity = np.rad2deg(
+                    np.arctan2(photon_velocity[0], photon_velocity[1])
+                )
             else:
                 observer_position = self.r_observer * np.array(
-                    [np.cos(np.deg2rad(self.phi_observer))*np.sin(np.deg2rad(self.theta_observer)), \
-                     np.sin(np.deg2rad(self.phi_observer))*np.sin(np.deg2rad(self.theta_observer)), \
-                     np.cos(np.deg2rad(self.theta_observer))])
-                photon_position = np.array([loaded_photons.r0, loaded_photons.r1, loaded_photons.r2])
-                photon_velocity = np.array([loaded_photons.p1, loaded_photons.p2, loaded_photons.p3]) \
-                                  * const.c.cgs.value / loaded_photons.p0
-                photon_theta_velocity = np.rad2deg(np.arccos(photon_velocity[2]/np.linalg.norm(photon_velocity, axis=0)))
-                #convert arctan angle to degrees from 0-360 degrees for phi
-                photon_phi_velocity = (np.rad2deg(np.arctan2(photon_velocity[1], photon_velocity[0])) + 360) % 360
+                    [
+                        np.cos(np.deg2rad(self.phi_observer))
+                        * np.sin(np.deg2rad(self.theta_observer)),
+                        np.sin(np.deg2rad(self.phi_observer))
+                        * np.sin(np.deg2rad(self.theta_observer)),
+                        np.cos(np.deg2rad(self.theta_observer)),
+                    ]
+                )
+                photon_position = np.array(
+                    [loaded_photons.r0, loaded_photons.r1, loaded_photons.r2]
+                )
+                photon_velocity = (
+                    np.array([loaded_photons.p1, loaded_photons.p2, loaded_photons.p3])
+                    * const.c.cgs.value
+                    / loaded_photons.p0
+                )
+                photon_theta_velocity = np.rad2deg(
+                    np.arccos(
+                        photon_velocity[2] / np.linalg.norm(photon_velocity, axis=0)
+                    )
+                )
+                # convert arctan angle to degrees from 0-360 degrees for phi
+                photon_phi_velocity = (
+                    np.rad2deg(np.arctan2(photon_velocity[1], photon_velocity[0])) + 360
+                ) % 360
 
-            #identify which photons are moving towards the observer, angles are all in degrees
-            jj = np.where((photon_theta_velocity >= self.theta_observer - self.acceptancetheta_observer / 2.) \
-                          & (photon_theta_velocity < self.theta_observer + self.acceptancetheta_observer / 2.))[0]
+            # identify which photons are moving towards the observer, angles are all in degrees
+            jj = np.where(
+                (
+                    photon_theta_velocity
+                    >= self.theta_observer - self.acceptancetheta_observer / 2.0
+                )
+                & (
+                    photon_theta_velocity
+                    < self.theta_observer + self.acceptancetheta_observer / 2.0
+                )
+            )[0]
             if self.hydrosim_dim == 3:
-                phi_min=(self.phi_observer - self.acceptancephi_observer / 2. + 360) % 360
-                phi_max=(self.phi_observer + self.acceptancephi_observer / 2. + 360) % 360
-            
-                #see if the acceptance phi goes from a negative number to a positive number
-                if (phi_min > phi_max):
-                    #if it is, make the condiiton be or to collect the values between the two limits which etend past the 0 degree limit
-                    kk=np.where((photon_phi_velocity >= phi_min) | (photon_phi_velocity < phi_max))[0]
-                else:
-                    kk=np.where((photon_phi_velocity >= phi_min) & (photon_phi_velocity < phi_max))[0]
-                jj=np.intersect1d(jj,kk) #combine both requirements and get indexes of photons that meet both
+                phi_min = (
+                    self.phi_observer - self.acceptancephi_observer / 2.0 + 360
+                ) % 360
+                phi_max = (
+                    self.phi_observer + self.acceptancephi_observer / 2.0 + 360
+                ) % 360
 
-            #Calculate the difference between the location of the detector and the photon
+                # see if the acceptance phi goes from a negative number to a positive number
+                if phi_min > phi_max:
+                    # if it is, make the condiiton be or to collect the values between the two limits which etend past the 0 degree limit
+                    kk = np.where(
+                        (photon_phi_velocity >= phi_min)
+                        | (photon_phi_velocity < phi_max)
+                    )[0]
+                else:
+                    kk = np.where(
+                        (photon_phi_velocity >= phi_min)
+                        & (photon_phi_velocity < phi_max)
+                    )[0]
+                jj = np.intersect1d(
+                    jj, kk
+                )  # combine both requirements and get indexes of photons that meet both
+
+            # Calculate the difference between the location of the detector and the photon
             dr = observer_position[:, np.newaxis] - photon_position
 
             # project photon velocity onto the displacement vector dr
-            photon_velocity_project_dr = observer_position[:, np.newaxis] * np.dot(observer_position, photon_velocity) / r_observer ** 2
+            photon_velocity_project_dr = (
+                observer_position[:, np.newaxis]
+                * np.dot(observer_position, photon_velocity)
+                / r_observer**2
+            )
 
-            #calculate photon travel time as distance divided by speed
-            photon_travel_time = np.linalg.norm(dr, axis=0)/np.linalg.norm(photon_velocity_project_dr, axis=0)
+            # calculate photon travel time as distance divided by speed
+            photon_travel_time = np.linalg.norm(dr, axis=0) / np.linalg.norm(
+                photon_velocity_project_dr, axis=0
+            )
 
-            #calculate detection time
+            # calculate detection time
             frame_time = self.frame_num / self.fps
-            detection_times = np.abs(photon_travel_time) + frame_time - (self.r_observer / const.c.cgs.value)
+            detection_times = (
+                np.abs(photon_travel_time)
+                + frame_time
+                - (self.r_observer / const.c.cgs.value)
+            )
 
-            #apply condition
-            detection_times=detection_times[jj]
+            # apply condition
+            detection_times = detection_times[jj]
 
             self.total_observed_photons = jj.size
 
-            self.detected_photons = ObservedPhotonList(loaded_photons.r0[jj]*unit.cm, loaded_photons.r1[jj]*unit.cm,
-                                                       loaded_photons.r2[jj]*unit.cm, loaded_photons.p0[jj], \
-                                                       loaded_photons.p1[jj], loaded_photons.p2[jj],
-                                                       loaded_photons.p3[jj], loaded_photons.weight[jj], \
-                                                       loaded_photons.scatterings[jj], loaded_photons.file_index[jj],
-                                                       detection_times, \
-                                                       comv_p0=loaded_photons.comv_p0[jj],
-                                                       comv_p1=loaded_photons.comv_p1[jj], \
-                                                       comv_p2=loaded_photons.comv_p2[jj],
-                                                       comv_p3=loaded_photons.comv_p3[jj], \
-                                                       s0=loaded_photons.s0[jj], s1=loaded_photons.s1[jj],
-                                                       s2=loaded_photons.s2[jj], \
-                                                       s3=loaded_photons.s3[jj],
-                                                       photon_type=loaded_photons.photon_type[jj])
+            self.detected_photons = ObservedPhotonList(
+                loaded_photons.r0[jj] * unit.cm,
+                loaded_photons.r1[jj] * unit.cm,
+                loaded_photons.r2[jj] * unit.cm,
+                loaded_photons.p0[jj],
+                loaded_photons.p1[jj],
+                loaded_photons.p2[jj],
+                loaded_photons.p3[jj],
+                loaded_photons.weight[jj],
+                loaded_photons.scatterings[jj],
+                loaded_photons.file_index[jj],
+                detection_times,
+                comv_p0=loaded_photons.comv_p0[jj],
+                comv_p1=loaded_photons.comv_p1[jj],
+                comv_p2=loaded_photons.comv_p2[jj],
+                comv_p3=loaded_photons.comv_p3[jj],
+                s0=loaded_photons.s0[jj],
+                s1=loaded_photons.s1[jj],
+                s2=loaded_photons.s2[jj],
+                s3=loaded_photons.s3[jj],
+                photon_type=loaded_photons.photon_type[jj],
+            )
 
         else:
             obs_id = self.create_obs_id(id)
@@ -343,11 +479,11 @@ class MockObservation(object):
         if self.z > 0:
             # D_L used for energy flux conversions
             self._dl = self.cosmology.luminosity_distance(self.z).to(unit.cm)
-            self._inv_fourpi_dl2 = 1.0 / (4.0 * np.pi * (self._dl.value ** 2))
+            self._inv_fourpi_dl2 = 1.0 / (4.0 * np.pi * (self._dl.value**2))
 
             # D_M used for number flux conversions (geometric area without the (1+z) energy factor)
             self._dm = self.cosmology.comoving_transverse_distance(self.z).to(unit.cm)
-            self._inv_fourpi_dm2 = 1.0 / (4.0 * np.pi * (self._dm.value ** 2))
+            self._inv_fourpi_dm2 = 1.0 / (4.0 * np.pi * (self._dm.value**2))
         else:
             self._dl = None
             self._dm = None
@@ -357,25 +493,25 @@ class MockObservation(object):
     def _validate_frame_output(self, frame, output):
         frame = str(frame).lower()
         output = str(output).lower()
-        if frame not in ('source', 'observer'):
+        if frame not in ("source", "observer"):
             raise ValueError("frame must be 'source' or 'observer'.")
-        if output not in ('iso', 'flux'):
+        if output not in ("iso", "flux"):
             raise ValueError("output must be 'iso' or 'flux'.")
-        if (frame == 'observer' or output == 'flux') and self.z <= 0:
+        if (frame == "observer" or output == "flux") and self.z <= 0:
             raise ValueError("z must be > 0 to use frame='observer' or output='flux'.")
-        if output == 'flux' and self.cosmology is None:
+        if output == "flux" and self.cosmology is None:
             raise ValueError("cosmology must be provided when output='flux'.")
         return frame, output
 
     def _time_to_source(self, t, frame):
         """Convert a scalar/array time from requested frame to source frame."""
-        if frame == 'observer':
+        if frame == "observer":
             return np.asarray(t) / self._one_plus_z
         return np.asarray(t)
 
     def _time_to_observer(self, t, frame):
         """Convert a scalar/array time from source frame to requested frame."""
-        if frame == 'observer':
+        if frame == "observer":
             return np.asarray(t) * self._one_plus_z
         return np.asarray(t)
 
@@ -392,13 +528,13 @@ class MockObservation(object):
         if energy_range is None:
             return None
         energy_range = np.asarray(energy_range, dtype=float)
-        if frame == 'observer':
+        if frame == "observer":
             return energy_range * self._one_plus_z
         return energy_range
 
     def _energy_to_observer(self, energy_vals, frame):
         """Convert energy axis values from source to requested frame."""
-        if frame == 'observer':
+        if frame == "observer":
             return np.asarray(energy_vals) / self._one_plus_z
         return np.asarray(energy_vals)
 
@@ -466,7 +602,7 @@ class MockObservation(object):
         float
             Multiply L_E by this factor to get F_E in the requested frame.
         """
-        if frame == 'observer':
+        if frame == "observer":
             return self._inv_fourpi_dl2 / self._one_plus_z
         return self._inv_fourpi_dl2
 
@@ -480,10 +616,23 @@ class MockObservation(object):
         :return: string of the created event file name
         """
         if self.hydrosim_dim == 2:
-            return str(id) + '_' + "%.2e" % self.r_observer + '_' + str(self.theta_observer)
+            return (
+                str(id)
+                + "_"
+                + "%.2e" % self.r_observer
+                + "_"
+                + str(self.theta_observer)
+            )
         else:
-            return str(id) + '_' + "%.2e" % self.r_observer + '_' + str(self.theta_observer) + '_' + str(
-                self.phi_observer)
+            return (
+                str(id)
+                + "_"
+                + "%.2e" % self.r_observer
+                + "_"
+                + str(self.theta_observer)
+                + "_"
+                + str(self.phi_observer)
+            )
 
     def load_instrument(self, instrument_object):
         """
@@ -494,26 +643,37 @@ class MockObservation(object):
         """
         self.loaded_instrument_name = instrument_object.name
         if instrument_object.spectral_energy_range is not None:
-            self.instrument_spectral_energy_range = instrument_object.spectral_energy_range.value
-            #self.instrument_spectral_energy_unit = instrument_object.spectral_energy_unit
-            self.instrument_spectral_energy_unit = instrument_object.spectral_energy_range.unit
+            self.instrument_spectral_energy_range = (
+                instrument_object.spectral_energy_range.value
+            )
+            # self.instrument_spectral_energy_unit = instrument_object.spectral_energy_unit
+            self.instrument_spectral_energy_unit = (
+                instrument_object.spectral_energy_range.unit
+            )
         else:
             self.instrument_spectral_energy_range = None
             self.instrument_spectral_energy_unit = None
 
-
         if instrument_object.lightcurve_energy_range is not None:
-            self.instrument_lightcurve_energy_range = instrument_object.lightcurve_energy_range.value
-            #self.instrument_lightcurve_energy_unit = instrument_object.lightcurve_energy_unit
-            self.instrument_lightcurve_energy_unit = instrument_object.lightcurve_energy_range.unit
+            self.instrument_lightcurve_energy_range = (
+                instrument_object.lightcurve_energy_range.value
+            )
+            # self.instrument_lightcurve_energy_unit = instrument_object.lightcurve_energy_unit
+            self.instrument_lightcurve_energy_unit = (
+                instrument_object.lightcurve_energy_range.unit
+            )
         else:
             self.instrument_lightcurve_energy_range = None
             self.instrument_lightcurve_energy_unit = None
 
         if instrument_object.polarization_energy_range is not None:
-            self.instrument_polarization_energy_range = instrument_object.polarization_energy_range.value
-            #self.instrument_polarization_energy_unit = instrument_object.polarization_energy_unit
-            self.instrument_polarization_energy_unit = instrument_object.polarization_energy_range.unit
+            self.instrument_polarization_energy_range = (
+                instrument_object.polarization_energy_range.value
+            )
+            # self.instrument_polarization_energy_unit = instrument_object.polarization_energy_unit
+            self.instrument_polarization_energy_unit = (
+                instrument_object.polarization_energy_range.unit
+            )
         else:
             self.instrument_polarization_energy_range = None
             self.instrument_polarization_energy_unit = None
@@ -528,7 +688,7 @@ class MockObservation(object):
         :return: None
         """
         self.is_instrument_loaded = False
-        self.loaded_instrument_name = ''
+        self.loaded_instrument_name = ""
         self.instrument_spectral_energy_range = None
         self.instrument_spectral_energy_unit = None
         self.instrument_lightcurve_energy_range = None
@@ -550,7 +710,7 @@ class MockObservation(object):
         :return: None
         """
         obs_id = self.create_obs_id(id)
-        file_name = obs_id + '.evt'
+        file_name = obs_id + ".evt"
 
         if save_directory is None:
             dir = curdir()
@@ -597,8 +757,11 @@ class MockObservation(object):
         else:
             outarr[:, 19] = np.zeros(self.detected_photons.r0.size)
 
-        np.savetxt(dir + file_name, outarr, \
-                   fmt='%.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %d %d %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %s')
+        np.savetxt(
+            dir + file_name,
+            outarr,
+            fmt="%.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %d %d %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %s",
+        )
 
     def read_event_file(self, obs_id, directory=None):
         """
@@ -614,9 +777,30 @@ class MockObservation(object):
         else:
             dir = directory
 
-        r0, r1, r2, p0, p1, p2, p3, weight, scatterings, file_index, t_detect, comv_p0, comv_p1, comv_p2, \
-        comv_p3, s0, s1, s2, s3 = np.loadtxt(dir + obs_id + '.evt', unpack=True, usecols=np.arange(0, 19))
-        pt = np.loadtxt(dir + obs_id + '.evt', unpack=True, usecols=[19], dtype='|S15').astype(str)
+        (
+            r0,
+            r1,
+            r2,
+            p0,
+            p1,
+            p2,
+            p3,
+            weight,
+            scatterings,
+            file_index,
+            t_detect,
+            comv_p0,
+            comv_p1,
+            comv_p2,
+            comv_p3,
+            s0,
+            s1,
+            s2,
+            s3,
+        ) = np.loadtxt(dir + obs_id + ".evt", unpack=True, usecols=np.arange(0, 19))
+        pt = np.loadtxt(
+            dir + obs_id + ".evt", unpack=True, usecols=[19], dtype="|S15"
+        ).astype(str)
 
         if np.sum(comv_p0) == 0:
             self.read_comv = False
@@ -635,12 +819,38 @@ class MockObservation(object):
         except ValueError:
             self.read_type = True
 
-        self.detected_photons = ObservedPhotonList(r0, r1, r2, p0, p1, p2, p3, weight, scatterings, file_index,
-                                                   t_detect, \
-                                                   comv_p0=comv_p0, comv_p1=comv_p1, comv_p2=comv_p2, \
-                                                   comv_p3=comv_p3, s0=s0, s1=s1, s2=s2, s3=s3, photon_type=pt)
+        self.detected_photons = ObservedPhotonList(
+            r0,
+            r1,
+            r2,
+            p0,
+            p1,
+            p2,
+            p3,
+            weight,
+            scatterings,
+            file_index,
+            t_detect,
+            comv_p0=comv_p0,
+            comv_p1=comv_p1,
+            comv_p2=comv_p2,
+            comv_p3=comv_p3,
+            s0=s0,
+            s1=s1,
+            s2=s2,
+            s3=s3,
+            photon_type=pt,
+        )
 
-    def _select_photons(self, times, photon_type=None, energy_range=None, energy_unit=unit.keV, calc_comv=False, frame='source'):
+    def _select_photons(
+        self,
+        times,
+        photon_type=None,
+        energy_range=None,
+        energy_unit=unit.keV,
+        calc_comv=False,
+        frame="source",
+    ):
         """
         Select photons in a given time and energy interval, with optional
         filtering by photon type.
@@ -679,7 +889,7 @@ class MockObservation(object):
         """
 
         frame = str(frame).lower()
-        if frame not in ('source', 'observer'):
+        if frame not in ("source", "observer"):
             raise ValueError("frame must be 'source' or 'observer'.")
 
         # Convert interval to source frame for selection
@@ -699,42 +909,53 @@ class MockObservation(object):
         if photon_type is None:
             if e_range_src is None:
                 idx = np.where(
-                    (self.detected_photons.detection_time >= t_src[0]) &
-                    (self.detected_photons.detection_time < t_src[1]) &
-                    (~np.isnan(self.detected_photons.s0))
+                    (self.detected_photons.detection_time >= t_src[0])
+                    & (self.detected_photons.detection_time < t_src[1])
+                    & (~np.isnan(self.detected_photons.s0))
                 )
             else:
                 idx = np.where(
-                    (self.detected_photons.detection_time >= t_src[0]) &
-                    (self.detected_photons.detection_time < t_src[1]) &
-                    (~np.isnan(self.detected_photons.s0)) &
-                    (ph_energy >= e_range_src[0]) &
-                    (ph_energy < e_range_src[1])
+                    (self.detected_photons.detection_time >= t_src[0])
+                    & (self.detected_photons.detection_time < t_src[1])
+                    & (~np.isnan(self.detected_photons.s0))
+                    & (ph_energy >= e_range_src[0])
+                    & (ph_energy < e_range_src[1])
                 )
         else:
             if e_range_src is None:
                 idx = np.where(
-                    (self.detected_photons.detection_time >= t_src[0]) &
-                    (self.detected_photons.detection_time < t_src[1]) &
-                    (~np.isnan(self.detected_photons.s0)) &
-                    (self.detected_photons.photon_type == photon_type)
+                    (self.detected_photons.detection_time >= t_src[0])
+                    & (self.detected_photons.detection_time < t_src[1])
+                    & (~np.isnan(self.detected_photons.s0))
+                    & (self.detected_photons.photon_type == photon_type)
                 )
             else:
                 idx = np.where(
-                    (self.detected_photons.detection_time >= t_src[0]) &
-                    (self.detected_photons.detection_time < t_src[1]) &
-                    (~np.isnan(self.detected_photons.s0)) &
-                    (self.detected_photons.photon_type == photon_type) &
-                    (ph_energy >= e_range_src[0]) &
-                    (ph_energy < e_range_src[1])
+                    (self.detected_photons.detection_time >= t_src[0])
+                    & (self.detected_photons.detection_time < t_src[1])
+                    & (~np.isnan(self.detected_photons.s0))
+                    & (self.detected_photons.photon_type == photon_type)
+                    & (ph_energy >= e_range_src[0])
+                    & (ph_energy < e_range_src[1])
                 )
 
         return idx
 
-
-    def _time_iterator(self, times, lc_unit, photon_type=None, energy_range=None, energy_unit=unit.keV,
-                       fit_spectrum=False, spectrum_energy_range=[10**-7, 10**5], \
-                       spectrum_delta_energy=1.25, spectrum_energy_unit=unit.keV, spectral_sample_num=1e3, frame='source', output='iso'):
+    def _time_iterator(
+        self,
+        times,
+        lc_unit,
+        photon_type=None,
+        energy_range=None,
+        energy_unit=unit.keV,
+        fit_spectrum=False,
+        spectrum_energy_range=[10**-7, 10**5],
+        spectrum_delta_energy=1.25,
+        spectrum_energy_unit=unit.keV,
+        spectral_sample_num=1e3,
+        frame="source",
+        output="iso",
+    ):
         """
         Iterate over time bins and compute light-curve and time-resolved
         polarization (and optionally spectra) in each bin.
@@ -774,10 +995,14 @@ class MockObservation(object):
 
         pol_deg = np.empty(times.size) * np.nan
         pol_angle = np.empty(times.size) * np.nan
-        stokes_i = np.empty(times.size) * np.nan  # should always be one but keep it as a check of the MCRaT code
+        stokes_i = (
+            np.empty(times.size) * np.nan
+        )  # should always be one but keep it as a check of the MCRaT code
         stokes_q = np.empty(times.size) * np.nan
         stokes_u = np.empty(times.size) * np.nan
-        stokes_v = np.empty(times.size) * np.nan  # should always be zero, but including it for potential future use
+        stokes_v = (
+            np.empty(times.size) * np.nan
+        )  # should always be zero, but including it for potential future use
         pol_err = np.empty((times.size, 2)) * np.nan
         lc = np.zeros(times.size)  # *np.nan
         lc_err = np.empty(times.size) * np.nan
@@ -785,7 +1010,7 @@ class MockObservation(object):
         num_scatt = np.zeros(times.size) * np.nan
         fit = np.zeros((times.size, 4)) * np.nan
         fit_error = np.zeros((times.size, 3)) * np.nan
-        model_use = np.array([''] * times.size)
+        model_use = np.array([""] * times.size)
 
         for i in range(times.size - 1):
             # apply various constraints
@@ -795,48 +1020,69 @@ class MockObservation(object):
                 energy_range=energy_range,
                 energy_unit=energy_unit,
                 calc_comv=False,
-                frame=frame
+                frame=frame,
             )
 
             if idx[0].size > 0:
                 # Compute source-frame bin width (even if frame='observer', selection is done in source times)
-                t_src_edges = self._time_to_source(np.array([times[i], times[i + 1]]), frame)
-                dt_src = (t_src_edges[1] - t_src_edges[0])
+                t_src_edges = self._time_to_source(
+                    np.array([times[i], times[i + 1]]), frame
+                )
+                dt_src = t_src_edges[1] - t_src_edges[0]
 
                 if lc_unit == unit.erg / unit.s:
                     # Energy is always taken from source photon energies; if frame='observer', the band selection was shifted.
                     e_src = self.detected_photons.get_energies(unit=unit.erg)[idx]
-                    lc_val_iso = np.sum(self.detected_photons.weight[idx] * e_src) / dt_src
+                    lc_val_iso = (
+                        np.sum(self.detected_photons.weight[idx] * e_src) / dt_src
+                    )
                 elif lc_unit == unit.count / unit.s:
                     lc_val_iso = np.sum(self.detected_photons.weight[idx]) / dt_src
                 else:
-                    raise UnitsError('The light curve unit can only be set as erg/s or count/s currently.')
+                    raise UnitsError(
+                        "The light curve unit can only be set as erg/s or count/s currently."
+                    )
 
                 lc_err_iso = (
-                        np.sqrt(np.mean(self.detected_photons.weight[idx] ** 2) / np.mean(
-                            self.detected_photons.weight[idx]) ** 2)
-                        * lc_val_iso / np.sqrt(idx[0].size)
+                    np.sqrt(
+                        np.mean(self.detected_photons.weight[idx] ** 2)
+                        / np.mean(self.detected_photons.weight[idx]) ** 2
+                    )
+                    * lc_val_iso
+                    / np.sqrt(idx[0].size)
                 )
 
                 lc[i] = lc_val_iso
                 lc_err[i] = lc_err_iso
                 ph_num[i] = idx[0].size
-                num_scatt[i] = np.average(self.detected_photons.scatterings[idx],
-                                          weights=self.detected_photons.weight[idx])
+                num_scatt[i] = np.average(
+                    self.detected_photons.scatterings[idx],
+                    weights=self.detected_photons.weight[idx],
+                )
 
                 if self.read_stokes:
-                    stokes_i[i], stokes_q[i], stokes_u[i], stokes_v[i], pol_deg[i], pol_angle[i], pol_err[i, 0], \
-                    pol_err[i, 1] = \
-                        self._calc_polarization(
-                            self.detected_photons.s0[idx], self.detected_photons.s1[idx],
-                            self.detected_photons.s2[idx], self.detected_photons.s3[idx],
-                            self.detected_photons.weight[idx]
-                        )
+                    (
+                        stokes_i[i],
+                        stokes_q[i],
+                        stokes_u[i],
+                        stokes_v[i],
+                        pol_deg[i],
+                        pol_angle[i],
+                        pol_err[i, 0],
+                        pol_err[i, 1],
+                    ) = self._calc_polarization(
+                        self.detected_photons.s0[idx],
+                        self.detected_photons.s1[idx],
+                        self.detected_photons.s2[idx],
+                        self.detected_photons.s3[idx],
+                        self.detected_photons.weight[idx],
+                    )
 
                 if fit_spectrum:
                     # Time-resolved spectra are computed in the same requested frame/output.
                     spect_dict = self.spectrum(
-                        times[i], times[i + 1],
+                        times[i],
+                        times[i + 1],
                         spectrum_unit=unit.count / unit.s / unit.keV,
                         energy_range=(spectrum_energy_range * spectrum_energy_unit),
                         delta_energy=(spectrum_delta_energy * spectrum_energy_unit),
@@ -846,23 +1092,27 @@ class MockObservation(object):
                         sample_num=spectral_sample_num,
                         calc_comv=False,
                         frame=frame,
-                        output=output
+                        output=output,
                     )
                     fit[i, :] = (
-                        spect_dict['fit']['alpha'],
-                        spect_dict['fit']['beta'],
-                        spect_dict['fit']['break_energy'].to(spectrum_energy_unit).value,
-                        spect_dict['fit']['normalization']
+                        spect_dict["fit"]["alpha"],
+                        spect_dict["fit"]["beta"],
+                        spect_dict["fit"]["break_energy"]
+                        .to(spectrum_energy_unit)
+                        .value,
+                        spect_dict["fit"]["normalization"],
                     )
                     fit_error[i, :] = (
-                        spect_dict['fit_errors']['alpha_errors'],
-                        spect_dict['fit_errors']['beta_errors'],
-                        spect_dict['fit_errors']['break_energy_errors'].to(spectrum_energy_unit).value
+                        spect_dict["fit_errors"]["alpha_errors"],
+                        spect_dict["fit_errors"]["beta_errors"],
+                        spect_dict["fit_errors"]["break_energy_errors"]
+                        .to(spectrum_energy_unit)
+                        .value,
                     )
-                    model_use[i] = spect_dict.get('model_use', '')
+                    model_use[i] = spect_dict.get("model_use", "")
 
             # Cosmology conversion to flux if requested
-        if output == 'flux':
+        if output == "flux":
             if lc_unit == unit.erg / unit.s:
                 scale = self._cosmo_energy_flux_scale()
             else:
@@ -871,7 +1121,22 @@ class MockObservation(object):
             lc = lc * scale
             lc_err = lc_err * scale
 
-        return lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_error, model_use
+        return (
+            lc,
+            lc_err,
+            ph_num,
+            num_scatt,
+            pol_deg,
+            stokes_i,
+            stokes_q,
+            stokes_u,
+            stokes_v,
+            pol_angle,
+            pol_err,
+            fit,
+            fit_error,
+            model_use,
+        )
 
     def _solid_angle(self):
         """
@@ -880,19 +1145,51 @@ class MockObservation(object):
         :return: None
         """
         if self.hydrosim_dim == 2:  # include this factor in the spectra
-            factor = 2 * np.pi * (
-                    np.cos(np.deg2rad(self.theta_observer - self.acceptancetheta_observer / 2.)) \
-                    - np.cos(np.deg2rad(self.theta_observer + self.acceptancetheta_observer / 2.)))
+            factor = (
+                2
+                * np.pi
+                * (
+                    np.cos(
+                        np.deg2rad(
+                            self.theta_observer - self.acceptancetheta_observer / 2.0
+                        )
+                    )
+                    - np.cos(
+                        np.deg2rad(
+                            self.theta_observer + self.acceptancetheta_observer / 2.0
+                        )
+                    )
+                )
+            )
         elif self.hydrosim_dim == 3:
             # this isnt fully implemented yet but is is added on for future support
             factor = np.deg2rad(self.acceptancephi_observer) * (
-                        np.cos(np.deg2rad(self.theta_observer - self.acceptancetheta_observer / 2.)) \
-                        - np.cos(np.deg2rad(self.theta_observer + self.acceptancetheta_observer / 2.)))
+                np.cos(
+                    np.deg2rad(
+                        self.theta_observer - self.acceptancetheta_observer / 2.0
+                    )
+                )
+                - np.cos(
+                    np.deg2rad(
+                        self.theta_observer + self.acceptancetheta_observer / 2.0
+                    )
+                )
+            )
 
         return factor
 
-    def _lightcurve_calc(self, times, lc_unit, photon_type=None, energy_range=None, energy_unit=unit.keV,
-                         fit_spectrum=False, spectral_sample_num=1e4, frame='source', output='iso'):
+    def _lightcurve_calc(
+        self,
+        times,
+        lc_unit,
+        photon_type=None,
+        energy_range=None,
+        energy_unit=unit.keV,
+        fit_spectrum=False,
+        spectral_sample_num=1e4,
+        frame="source",
+        output="iso",
+    ):
         """
         Compute an isotropic-equivalent light curve and time-resolved
         polarization over a set of time bins.
@@ -923,22 +1220,71 @@ class MockObservation(object):
         :return: numpy arrays for the various mock observable quantities of interest.
         """
 
-        lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use = \
-            self._time_iterator(times, lc_unit, photon_type=photon_type, energy_range=energy_range,
-                                energy_unit=energy_unit, fit_spectrum=fit_spectrum,
-                                spectral_sample_num=spectral_sample_num, frame=frame, output=output)
+        (
+            lc,
+            lc_err,
+            ph_num,
+            num_scatt,
+            pol_deg,
+            stokes_i,
+            stokes_q,
+            stokes_u,
+            stokes_v,
+            pol_angle,
+            pol_err,
+            fit,
+            fit_errors,
+            model_use,
+        ) = self._time_iterator(
+            times,
+            lc_unit,
+            photon_type=photon_type,
+            energy_range=energy_range,
+            energy_unit=energy_unit,
+            fit_spectrum=fit_spectrum,
+            spectral_sample_num=spectral_sample_num,
+            frame=frame,
+            output=output,
+        )
 
-        #apply solid angle correction. Note that the cosmological correction is applied in _time_iterator
+        # apply solid angle correction. Note that the cosmological correction is applied in _time_iterator
         factor = self._solid_angle()
         lc = lc / factor
         lc_err = lc_err / factor
 
-        return lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use
+        return (
+            lc,
+            lc_err,
+            ph_num,
+            num_scatt,
+            pol_deg,
+            stokes_i,
+            stokes_q,
+            stokes_u,
+            stokes_v,
+            pol_angle,
+            pol_err,
+            fit,
+            fit_errors,
+            model_use,
+        )
 
-    @unit.quantity_input(energy_range=['energy', 'length'])
-    def lightcurve(self, time_start=0, time_end=0, dt=0, time_array=None, lc_unit=unit.erg / unit.s, photon_type=None, \
-                   energy_range=None, variable_t_bins=False, fit_spectrum=False,
-                   spectral_sample_num=1e4, frame='source', output='iso'):
+    @unit.quantity_input(energy_range=["energy", "length"])
+    def lightcurve(
+        self,
+        time_start=0,
+        time_end=0,
+        dt=0,
+        time_array=None,
+        lc_unit=unit.erg / unit.s,
+        photon_type=None,
+        energy_range=None,
+        variable_t_bins=False,
+        fit_spectrum=False,
+        spectral_sample_num=1e4,
+        frame="source",
+        output="iso",
+    ):
         """
         Calculate a mock light curve and associated time-resolved quantities.
 
@@ -999,20 +1345,26 @@ class MockObservation(object):
         frame, output = self._validate_frame_output(frame, output)
 
         if (lc_unit != unit.erg / unit.s) & (lc_unit != unit.count / unit.s):
-            raise UnitsError('The light curve unit can only be set as erg/s or counts/s currently.')
+            raise UnitsError(
+                "The light curve unit can only be set as erg/s or counts/s currently."
+            )
 
         # see if an instrument has been loaded and if the energy range parameter is none, if energy_range!=None then
         # we use the explicitly defined energy_range
-        if self.is_instrument_loaded and energy_range is None and self.instrument_lightcurve_energy_range is not None:
+        if (
+            self.is_instrument_loaded
+            and energy_range is None
+            and self.instrument_lightcurve_energy_range is not None
+        ):
             # load the instrumental constraints
             energy_range = self.instrument_lightcurve_energy_range
             energy_unit = self.instrument_lightcurve_energy_unit
         else:
             if energy_range is None:
-                energy_unit=unit.keV
+                energy_unit = unit.keV
             else:
-                energy_unit=energy_range.unit
-                energy_range=energy_range.value
+                energy_unit = energy_range.unit
+                energy_range = energy_range.value
 
         # Build time edges in requested frame, then convert to source for computation where needed
         if variable_t_bins:
@@ -1024,14 +1376,15 @@ class MockObservation(object):
             test_times = self._time_to_source(test_times, frame)
 
             data_init = self._lightcurve_calc(
-                test_times, lc_unit,
+                test_times,
+                lc_unit,
                 photon_type=photon_type,
                 energy_range=energy_range,
                 energy_unit=energy_unit,
                 fit_spectrum=False,
                 spectral_sample_num=spectral_sample_num,
                 frame=frame,
-                output=output
+                output=output,
             )
 
             lc_init = data_init[0]
@@ -1041,7 +1394,7 @@ class MockObservation(object):
                 test_times[~np.isnan(lc_err_init)],
                 lc_init[~np.isnan(lc_err_init)],
                 sigma=lc_err_init[~np.isnan(lc_err_init)],
-                fitness='measures'
+                fitness="measures",
             )
 
             if (time_start + time_end + dt == 0) and time_array is not None:
@@ -1063,44 +1416,90 @@ class MockObservation(object):
             else:
                 times = np.arange(time_start, time_end, dt)
 
-        lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use = \
-            self._lightcurve_calc(times, lc_unit, photon_type=photon_type, energy_range=energy_range,
-                                  energy_unit=energy_unit, fit_spectrum=fit_spectrum,
-                                  spectral_sample_num=spectral_sample_num, frame=frame, output=output)
+        (
+            lc,
+            lc_err,
+            ph_num,
+            num_scatt,
+            pol_deg,
+            stokes_i,
+            stokes_q,
+            stokes_u,
+            stokes_v,
+            pol_angle,
+            pol_err,
+            fit,
+            fit_errors,
+            model_use,
+        ) = self._lightcurve_calc(
+            times,
+            lc_unit,
+            photon_type=photon_type,
+            energy_range=energy_range,
+            energy_unit=energy_unit,
+            fit_spectrum=fit_spectrum,
+            spectral_sample_num=spectral_sample_num,
+            frame=frame,
+            output=output,
+        )
 
-        #if output= flux add cm^-2 to the lc_unit
-        if output == 'flux':
+        # if output= flux add cm^-2 to the lc_unit
+        if output == "flux":
             lc_unit /= unit.cm**2
 
-
         # return lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use, times
-        lc_dict = dict(lightcurve=lc * lc_unit, lightcurve_errors=lc_err * lc_unit,
-                       ph_num=ph_num * unit.dimensionless_unscaled, \
-                       num_scatt=num_scatt * unit.dimensionless_unscaled, times=times * unit.s, \
-                       theta_observer=self.theta_observer * unit.deg, frame=frame,
-                        output=output, z=self.z)
+        lc_dict = dict(
+            lightcurve=lc * lc_unit,
+            lightcurve_errors=lc_err * lc_unit,
+            ph_num=ph_num * unit.dimensionless_unscaled,
+            num_scatt=num_scatt * unit.dimensionless_unscaled,
+            times=times * unit.s,
+            theta_observer=self.theta_observer * unit.deg,
+            frame=frame,
+            output=output,
+            z=self.z,
+        )
 
         if self.read_stokes:
-            lc_dict['pol_deg'] = pol_deg * unit.dimensionless_unscaled
-            lc_dict['stokes_i'] = stokes_i * unit.dimensionless_unscaled
-            lc_dict['stokes_q'] = stokes_q * unit.dimensionless_unscaled
-            lc_dict['stokes_u'] = stokes_u * unit.dimensionless_unscaled
-            lc_dict['stokes_v'] = stokes_v * unit.dimensionless_unscaled
-            lc_dict['pol_angle'] = pol_angle * unit.deg
-            lc_dict['pol_deg_errors'] = pol_err[:, 0] * unit.dimensionless_unscaled
-            lc_dict['pol_angle_errors'] = pol_err[:, 1] * unit.deg
+            lc_dict["pol_deg"] = pol_deg * unit.dimensionless_unscaled
+            lc_dict["stokes_i"] = stokes_i * unit.dimensionless_unscaled
+            lc_dict["stokes_q"] = stokes_q * unit.dimensionless_unscaled
+            lc_dict["stokes_u"] = stokes_u * unit.dimensionless_unscaled
+            lc_dict["stokes_v"] = stokes_v * unit.dimensionless_unscaled
+            lc_dict["pol_angle"] = pol_angle * unit.deg
+            lc_dict["pol_deg_errors"] = pol_err[:, 0] * unit.dimensionless_unscaled
+            lc_dict["pol_angle_errors"] = pol_err[:, 1] * unit.deg
 
         if fit_spectrum:
-            lc_dict['fit'] = dict(alpha=fit[:, 0], beta=fit[:, 1], break_energy=fit[:, 2] * energy_unit,
-                                  normalization=fit[:, 3])
-            lc_dict['fit_errors'] = dict(alpha_errors=fit_errors[:, 0], beta_errors=fit_errors[:, 1],
-                                         break_energy_errors=fit_errors[:, 2] * energy_unit)
-            lc_dict['model_use'] = model_use
+            lc_dict["fit"] = dict(
+                alpha=fit[:, 0],
+                beta=fit[:, 1],
+                break_energy=fit[:, 2] * energy_unit,
+                normalization=fit[:, 3],
+            )
+            lc_dict["fit_errors"] = dict(
+                alpha_errors=fit_errors[:, 0],
+                beta_errors=fit_errors[:, 1],
+                break_energy_errors=fit_errors[:, 2] * energy_unit,
+            )
+            lc_dict["model_use"] = model_use
 
         return lc_dict
 
-    def _energy_iterator(self, time_min, time_max, spectrum_unit, energy_min, energy_max, energy_unit=unit.keV,
-                         photon_type=None, calc_comv=False, frame='source', output='iso', integrated=False):
+    def _energy_iterator(
+        self,
+        time_min,
+        time_max,
+        spectrum_unit,
+        energy_min,
+        energy_max,
+        energy_unit=unit.keV,
+        photon_type=None,
+        calc_comv=False,
+        frame="source",
+        output="iso",
+        integrated=False,
+    ):
         """
         Iterates over a range of energies to calculate spectra and energy dependent polarization.
         Normalizes spectrum by the solid angle subtended by the detector to get isotropic equivalent values.
@@ -1137,12 +1536,12 @@ class MockObservation(object):
         # the energy bin widths are different in the source versus observer frames
         e_min_src = np.asarray(energy_min, dtype=float)
         e_max_src = np.asarray(energy_max, dtype=float)
-        if (frame == 'observer') and (not calc_comv):
+        if (frame == "observer") and (not calc_comv):
             e_min_src = self._energy_to_source(e_min_src, frame=frame)
             e_max_src = self._energy_to_source(e_max_src, frame=frame)
 
         delta_energy_src = e_max_src - e_min_src
-        delta_t_src = (tmax_src - tmin_src)
+        delta_t_src = tmax_src - tmin_src
 
         spectrum = np.zeros(e_max_src.size)
         spectrum_error = np.zeros(e_max_src.size)
@@ -1159,59 +1558,83 @@ class MockObservation(object):
         ph_num = np.zeros(e_max_src.size)
 
         for i in range(e_max_src.size):
-            #select_photons converts the times to
+            # select_photons converts the times to
             idx = self._select_photons(
                 [tmin_src, tmax_src],
                 photon_type=photon_type,
                 energy_range=[e_min_src[i], e_max_src[i]],
                 energy_unit=energy_unit,
                 calc_comv=calc_comv,
-                frame='source'  # already converted above
+                frame="source",  # already converted above
             )
 
             if idx[0].size > 0:
-                if 'erg' in spectrum_unit.to_string():
+                if "erg" in spectrum_unit.to_string():
                     if not calc_comv:
                         e_src = self.detected_photons.get_energies(unit=unit.erg)[idx]
                     else:
-                        e_src = self.detected_photons.get_comv_energies(unit=unit.erg)[idx]
+                        e_src = self.detected_photons.get_comv_energies(unit=unit.erg)[
+                            idx
+                        ]
 
-                    spectrum[i] = np.sum(self.detected_photons.weight[idx] * e_src) / delta_energy_src[i] / delta_t_src
-                elif 'ct' in spectrum_unit.to_string():
-                    spectrum[i] = np.sum(self.detected_photons.weight[idx]) / delta_energy_src[i] / delta_t_src
+                    spectrum[i] = (
+                        np.sum(self.detected_photons.weight[idx] * e_src)
+                        / delta_energy_src[i]
+                        / delta_t_src
+                    )
+                elif "ct" in spectrum_unit.to_string():
+                    spectrum[i] = (
+                        np.sum(self.detected_photons.weight[idx])
+                        / delta_energy_src[i]
+                        / delta_t_src
+                    )
                 else:
-                    raise UnitsError('Spectrum unit must contain erg or ct.')
+                    raise UnitsError("Spectrum unit must contain erg or ct.")
 
                 if integrated:
-                    #get rid of inclusion of energy bin width
+                    # get rid of inclusion of energy bin width
                     spectrum[i] *= delta_energy_src[i]
 
                 spectrum_error[i] = (
-                        np.sqrt(np.mean(self.detected_photons.weight[idx] ** 2) / np.mean(
-                            self.detected_photons.weight[idx]) ** 2)
-                        * spectrum[i] / np.sqrt(idx[0].size)
+                    np.sqrt(
+                        np.mean(self.detected_photons.weight[idx] ** 2)
+                        / np.mean(self.detected_photons.weight[idx]) ** 2
+                    )
+                    * spectrum[i]
+                    / np.sqrt(idx[0].size)
                 )
 
                 ph_num[i] = idx[0].size
-                num_scatt[i] = np.average(self.detected_photons.scatterings[idx],
-                                          weights=self.detected_photons.weight[idx])
+                num_scatt[i] = np.average(
+                    self.detected_photons.scatterings[idx],
+                    weights=self.detected_photons.weight[idx],
+                )
 
                 if self.read_stokes:
-                    stokes_i[i], stokes_q[i], stokes_u[i], stokes_v[i], pol_deg[i], pol_angle[i], pol_err[i, 0], \
-                    pol_err[i, 1] = \
-                        self._calc_polarization(
-                            self.detected_photons.s0[idx], self.detected_photons.s1[idx],
-                            self.detected_photons.s2[idx], self.detected_photons.s3[idx],
-                            self.detected_photons.weight[idx]
-                        )
+                    (
+                        stokes_i[i],
+                        stokes_q[i],
+                        stokes_u[i],
+                        stokes_v[i],
+                        pol_deg[i],
+                        pol_angle[i],
+                        pol_err[i, 0],
+                        pol_err[i, 1],
+                    ) = self._calc_polarization(
+                        self.detected_photons.s0[idx],
+                        self.detected_photons.s1[idx],
+                        self.detected_photons.s2[idx],
+                        self.detected_photons.s3[idx],
+                        self.detected_photons.weight[idx],
+                    )
 
         factor = self._solid_angle()
-        spectrum = spectrum/factor
-        spectrum_error = spectrum_error/factor
+        spectrum = spectrum / factor
+        spectrum_error = spectrum_error / factor
 
         # Cosmology conversion for flux depending on the units that the user requested
-        if output == 'flux':
-            if 'erg' in spectrum_unit.to_string():
+        if output == "flux":
+            if "erg" in spectrum_unit.to_string():
                 if integrated:
                     scale = self._cosmo_energy_flux_scale()
                 else:
@@ -1225,11 +1648,41 @@ class MockObservation(object):
             spectrum *= scale
             spectrum_error *= scale
 
-        return spectrum, spectrum_error, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err
+        return (
+            spectrum,
+            spectrum_error,
+            ph_num,
+            num_scatt,
+            pol_deg,
+            stokes_i,
+            stokes_q,
+            stokes_u,
+            stokes_v,
+            pol_angle,
+            pol_err,
+        )
 
-    @unit.quantity_input(energy_range=['energy', 'length'], delta_energy=['energy', 'length'], energy_bins=['energy', 'length'])
-    def spectrum(self, time_start, time_end, spectrum_unit=unit.erg / unit.s / unit.keV, energy_range=[10**-7, 10**5]*unit.keV, \
-                 delta_energy=10**(0.1)*unit.keV, energy_bins=None, photon_type=None, fit_spectrum=False, sample_num=1e4, calc_comv=False, frame='source', output='iso', integrated=None):
+    @unit.quantity_input(
+        energy_range=["energy", "length"],
+        delta_energy=["energy", "length"],
+        energy_bins=["energy", "length"],
+    )
+    def spectrum(
+        self,
+        time_start,
+        time_end,
+        spectrum_unit=unit.erg / unit.s / unit.keV,
+        energy_range=[10**-7, 10**5] * unit.keV,
+        delta_energy=10 ** (0.1) * unit.keV,
+        energy_bins=None,
+        photon_type=None,
+        fit_spectrum=False,
+        sample_num=1e4,
+        calc_comv=False,
+        frame="source",
+        output="iso",
+        integrated=None,
+    ):
         """
         Calculate a time-integrated spectrum and energy-resolved quantities
         over a specified time interval. Time and energy cuts are converted to
@@ -1316,28 +1769,46 @@ class MockObservation(object):
 
         if integrated:
             # Expect erg/s or ct/s–style units
-            if ('erg' not in spectrum_unit.to_string()) and ('ct' not in spectrum_unit.to_string()):
-                raise UnitsError("For integrated=True, spectrum_unit must be erg/s or ct/s.")
+            if ("erg" not in spectrum_unit.to_string()) and (
+                "ct" not in spectrum_unit.to_string()
+            ):
+                raise UnitsError(
+                    "For integrated=True, spectrum_unit must be erg/s or ct/s."
+                )
         else:
             # Original constraint: must be erg/s/E or ct/s/E
-            if ('erg' not in spectrum_unit.to_string()) and ('ct' not in spectrum_unit.to_string()):
-                raise UnitsError("Spectrum unit must be erg/s/energy_unit or counts/s/energy_unit for differential spectra.")
+            if ("erg" not in spectrum_unit.to_string()) and (
+                "ct" not in spectrum_unit.to_string()
+            ):
+                raise UnitsError(
+                    "Spectrum unit must be erg/s/energy_unit or counts/s/energy_unit for differential spectra."
+                )
 
         if energy_range.unit != delta_energy.unit:
-            raise UnitsError('The units of the energy range and the energy bin sizes have to match.')
-            
+            raise UnitsError(
+                "The units of the energy range and the energy bin sizes have to match."
+            )
+
         if (np.sum(self.detected_photons.comv_p0) == 0) and calc_comv:
-            raise InputParameterError('The comoving photon data has not been loaded to produce a comoving spectrum.')
+            raise InputParameterError(
+                "The comoving photon data has not been loaded to produce a comoving spectrum."
+            )
 
         if fit_spectrum and integrated:
-            raise ValueError("fit_spectrum=True is only supported for differential spectra (ct/s/keV or erg/s/keV).")
-
+            raise ValueError(
+                "fit_spectrum=True is only supported for differential spectra (ct/s/keV or erg/s/keV)."
+            )
 
         # Instrument defaults (interpretation: in the same frame as this call)
-        if self.is_instrument_loaded and (np.equal([10**-7, 10**5], energy_range.value).sum() == 2) and \
-                (self.instrument_spectral_energy_range is not None):
+        if (
+            self.is_instrument_loaded
+            and (np.equal([10**-7, 10**5], energy_range.value).sum() == 2)
+            and (self.instrument_spectral_energy_range is not None)
+        ):
             energy_unit_use = self.instrument_spectral_energy_unit
-            energy_range_vals = np.asarray(self.instrument_spectral_energy_range, dtype=float)
+            energy_range_vals = np.asarray(
+                self.instrument_spectral_energy_range, dtype=float
+            )
         else:
             energy_unit_use = energy_range.unit
             energy_range_vals = np.asarray(energy_range.value, dtype=float)
@@ -1347,8 +1818,10 @@ class MockObservation(object):
             log_energy_range = np.log10(energy_range_vals)
             delta_log_energy = np.log10(delta_energy.value)
 
-            energy_min = 10 ** np.arange(log_energy_range[0], log_energy_range[1], delta_log_energy)
-            energy_max = energy_min * 10 ** delta_log_energy
+            energy_min = 10 ** np.arange(
+                log_energy_range[0], log_energy_range[1], delta_log_energy
+            )
+            energy_max = energy_min * 10**delta_log_energy
             energy_bin_center = np.sqrt(energy_min * energy_max)
         else:
             # energy_bins are provided in requested frame
@@ -1358,29 +1831,53 @@ class MockObservation(object):
             energy_max = energy_bins_use[1:].copy()
             energy_bin_center = energy_min + 0.5 * (energy_max - energy_min)
 
-        #The conversions to source frame and selections in that frame are done within this method
-        spectrum, spectrum_error, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err = \
-            self._energy_iterator(
-                time_start, time_end, spectrum_unit, energy_min, energy_max,
-                energy_unit=energy_unit_use, photon_type=photon_type, calc_comv=calc_comv,
-                frame=frame, output=output, integrated=integrated
-            )
+        # The conversions to source frame and selections in that frame are done within this method
+        (
+            spectrum,
+            spectrum_error,
+            ph_num,
+            num_scatt,
+            pol_deg,
+            stokes_i,
+            stokes_q,
+            stokes_u,
+            stokes_v,
+            pol_angle,
+            pol_err,
+        ) = self._energy_iterator(
+            time_start,
+            time_end,
+            spectrum_unit,
+            energy_min,
+            energy_max,
+            energy_unit=energy_unit_use,
+            photon_type=photon_type,
+            calc_comv=calc_comv,
+            frame=frame,
+            output=output,
+            integrated=integrated,
+        )
 
         # The output energy bin centers are in whatever frame the user has specified
         energy_bin_center_out = energy_bin_center
 
         # Fit spectrum ( requires counts spectrum)
-        fit, fit_errors, model_use = np.zeros(4) * np.nan, np.zeros(3) * np.nan, ''
-        if fit_spectrum and ('ct' in spectrum_unit.to_string()):
+        fit, fit_errors, model_use = np.zeros(4) * np.nan, np.zeros(3) * np.nan, ""
+        if fit_spectrum and ("ct" in spectrum_unit.to_string()):
             fit, fit_errors, model_use = self.spectral_fit(
-                spectrum, spectrum_error, ph_num, energy_bin_center_out * energy_unit_use,
-                sample_num=sample_num
+                spectrum,
+                spectrum_error,
+                ph_num,
+                energy_bin_center_out * energy_unit_use,
+                sample_num=sample_num,
             )
         elif fit_spectrum:
-            raise ValueError('The units of the spectrum needs to be ct/s/energy_unit to fit the spectrum.')
+            raise ValueError(
+                "The units of the spectrum needs to be ct/s/energy_unit to fit the spectrum."
+            )
 
-        #if output= flux add cm^-2 to the spectrum unit
-        if output == 'flux':
+        # if output= flux add cm^-2 to the spectrum unit
+        if output == "flux":
             spectrum_unit /= unit.cm**2
 
         spec_dict = dict(
@@ -1392,40 +1889,40 @@ class MockObservation(object):
             theta_observer=self.theta_observer * unit.deg,
             frame=frame,
             output=output,
-            z=self.z
+            z=self.z,
         )
 
         if self.read_stokes:
-            spec_dict['pol_deg'] = pol_deg * unit.dimensionless_unscaled
-            spec_dict['stokes_i'] = stokes_i * unit.dimensionless_unscaled
-            spec_dict['stokes_q'] = stokes_q * unit.dimensionless_unscaled
-            spec_dict['stokes_u'] = stokes_u * unit.dimensionless_unscaled
-            spec_dict['stokes_v'] = stokes_v * unit.dimensionless_unscaled
-            spec_dict['pol_angle'] = pol_angle * unit.deg
-            spec_dict['pol_deg_errors'] = pol_err[:, 0] * unit.dimensionless_unscaled
-            spec_dict['pol_angle_errors'] = pol_err[:, 1] * unit.deg
+            spec_dict["pol_deg"] = pol_deg * unit.dimensionless_unscaled
+            spec_dict["stokes_i"] = stokes_i * unit.dimensionless_unscaled
+            spec_dict["stokes_q"] = stokes_q * unit.dimensionless_unscaled
+            spec_dict["stokes_u"] = stokes_u * unit.dimensionless_unscaled
+            spec_dict["stokes_v"] = stokes_v * unit.dimensionless_unscaled
+            spec_dict["pol_angle"] = pol_angle * unit.deg
+            spec_dict["pol_deg_errors"] = pol_err[:, 0] * unit.dimensionless_unscaled
+            spec_dict["pol_angle_errors"] = pol_err[:, 1] * unit.deg
 
-        if fit_spectrum and ('ct' in spectrum_unit.to_string()):
-            spec_dict['fit'] = dict(
+        if fit_spectrum and ("ct" in spectrum_unit.to_string()):
+            spec_dict["fit"] = dict(
                 alpha=fit[0],
                 beta=fit[1],
                 break_energy=fit[2] * energy_unit_use,
-                normalization=fit[3]
+                normalization=fit[3],
             )
-            spec_dict['fit_errors'] = dict(
+            spec_dict["fit_errors"] = dict(
                 alpha_errors=fit_errors[0],
                 beta_errors=fit_errors[1],
-                break_energy_errors=fit_errors[2] * energy_unit_use
+                break_energy_errors=fit_errors[2] * energy_unit_use,
             )
-            spec_dict['model_use'] = model_use
+            spec_dict["model_use"] = model_use
 
         return spec_dict
 
     def _calc_polarization(self, s0, s1, s2, s3, weights, mu=1):
         """
         function used to calculate the polarization and its error for a given set of mock observed photons following:
-        	Kislat, F., Clark, B., Beilicke, M., & Krawczynski, H. 2015, Astroparticle Physics, 68, 45
-    	In particular, we follow their appendix where photons have differing weights.
+                Kislat, F., Clark, B., Beilicke, M., & Krawczynski, H. 2015, Astroparticle Physics, 68, 45
+        In particular, we follow their appendix where photons have differing weights.
 
         :param s0: array of photons' s0
         :param s1: array of photons' s1
@@ -1443,12 +1940,12 @@ class MockObservation(object):
         q = np.average(s1, weights=weights)
         u = np.average(s2, weights=weights)
         v = np.average(s3, weights=weights)
-        p = np.sqrt(q ** 2 + u ** 2)
+        p = np.sqrt(q**2 + u**2)
         chi = np.rad2deg(0.5 * np.arctan2(u, q))
-        W_2 = np.sum(weights ** 2)  # np.mean(weights**2) #np.sum(weights**2)
+        W_2 = np.sum(weights**2)  # np.mean(weights**2) #np.sum(weights**2)
 
         mu_factor = 2 / mu
-        var_factor = W_2 / I ** 2
+        var_factor = W_2 / I**2
 
         # convert q and u to reconstructed values that kislat uses
         Q_r = mu_factor * q
@@ -1456,13 +1953,13 @@ class MockObservation(object):
         p_r = mu_factor * p
 
         # calculate the standard deviation in Q_R and U_r and covariance
-        sigma_Q_r = np.sqrt(var_factor * (mu_factor / mu - Q_r ** 2))
-        sigma_U_r = np.sqrt(var_factor * (mu_factor / mu - U_r ** 2))
-        if (np.isnan(sigma_Q_r)):
+        sigma_Q_r = np.sqrt(var_factor * (mu_factor / mu - Q_r**2))
+        sigma_U_r = np.sqrt(var_factor * (mu_factor / mu - U_r**2))
+        if np.isnan(sigma_Q_r):
             # in case there is some error with the argument of sqrt being negative (happens rarely and am not sure why)
-            sigma_Q_r = np.sqrt(var_factor * np.abs(mu_factor / mu - Q_r ** 2))
-        if (np.isnan(sigma_U_r)):
-            sigma_U_r = np.sqrt(var_factor * np.abs(mu_factor / mu - U_r ** 2))
+            sigma_Q_r = np.sqrt(var_factor * np.abs(mu_factor / mu - Q_r**2))
+        if np.isnan(sigma_U_r):
+            sigma_U_r = np.sqrt(var_factor * np.abs(mu_factor / mu - U_r**2))
 
         cov = -var_factor * Q_r * U_r
         # print('var factor', var_factor, 'W_2', W_2, 'I', I,  'mean value of W_2', np.mean(weights**2), 'mean value of I', np.mean(weights), 'leads to', np.mean(weights**2)/np.mean(weights)**2)
@@ -1470,22 +1967,37 @@ class MockObservation(object):
         # calculate the partial derivatives
         partial_pr_Qr = Q_r / p_r
         partial_pr_Ur = U_r / p_r
-        partial_phir_Qr = -0.5 * u / p ** 2 / mu_factor  # dq/dQ_r=2/mu, and do (d phi/dq)*(dq/dQ_r)
-        partial_phir_Ur = -0.5 * q / p ** 2 / mu_factor
+        partial_phir_Qr = (
+            -0.5 * u / p**2 / mu_factor
+        )  # dq/dQ_r=2/mu, and do (d phi/dq)*(dq/dQ_r)
+        partial_phir_Ur = -0.5 * q / p**2 / mu_factor
 
         # calculate the error in pr and chi
-        sigma_pr = np.sqrt((partial_pr_Qr * sigma_Q_r) ** 2 + (
-                partial_pr_Ur * sigma_U_r) ** 2 + 2 * partial_pr_Qr * partial_pr_Ur * cov)
-        sigma_chi = np.sqrt((partial_phir_Qr * sigma_Q_r) ** 2 + (
-                partial_phir_Ur * sigma_U_r) ** 2 + 2 * partial_phir_Qr * partial_phir_Ur * cov)
-        if (np.isnan(sigma_pr)):
-            sigma_pr = np.sqrt(np.abs((partial_pr_Qr * sigma_Q_r) ** 2 + (
-                    partial_pr_Ur * sigma_U_r) ** 2 + 2 * partial_pr_Qr * partial_pr_Ur * cov))
+        sigma_pr = np.sqrt(
+            (partial_pr_Qr * sigma_Q_r) ** 2
+            + (partial_pr_Ur * sigma_U_r) ** 2
+            + 2 * partial_pr_Qr * partial_pr_Ur * cov
+        )
+        sigma_chi = np.sqrt(
+            (partial_phir_Qr * sigma_Q_r) ** 2
+            + (partial_phir_Ur * sigma_U_r) ** 2
+            + 2 * partial_phir_Qr * partial_phir_Ur * cov
+        )
+        if np.isnan(sigma_pr):
+            sigma_pr = np.sqrt(
+                np.abs(
+                    (partial_pr_Qr * sigma_Q_r) ** 2
+                    + (partial_pr_Ur * sigma_U_r) ** 2
+                    + 2 * partial_pr_Qr * partial_pr_Ur * cov
+                )
+            )
 
         return i, q, u, v, p, chi, sigma_pr / mu_factor, np.rad2deg(sigma_chi)
 
-    @unit.quantity_input(energy_range=['energy', 'length'])
-    def polarization(self, time_start, time_end, photon_type=None, energy_range=None, frame='source'):
+    @unit.quantity_input(energy_range=["energy", "length"])
+    def polarization(
+        self, time_start, time_end, photon_type=None, energy_range=None, frame="source"
+    ):
         """
         Calculate net polarization over a specified time and energy interval.
 
@@ -1493,9 +2005,9 @@ class MockObservation(object):
         returns the total Stokes vector, polarization degree, and polarization
         angle, along with estimated uncertainties following Kislat et al.
         (2015, Astroparticle Physics, 68, 45).
-        
+
         If `frame='observer'`, time and lab-frame energy cuts are interpreted in observer variables and
-        converted internally to select the appropriate source-frame photons. Returned polarization quantities 
+        converted internally to select the appropriate source-frame photons. Returned polarization quantities
         themselves are dimensionless/angles and are not rescaled by distance.
 
         Parameters
@@ -1510,7 +2022,7 @@ class MockObservation(object):
             energy band. If `None`, no energy cuts are applied unless an
             `Instrument` with a polarization bandpass is loaded.
         frame : {'source', 'observer'}, optional
-            Interpretation of `time_start`, `time_end`, and 
+            Interpretation of `time_start`, `time_end`, and
             `energy_range`.
 
         Returns
@@ -1522,14 +2034,20 @@ class MockObservation(object):
         """
 
         frame = str(frame).lower()
-        if frame not in ('source', 'observer'):
+        if frame not in ("source", "observer"):
             raise ValueError("frame must be 'source' or 'observer'.")
 
         if not self.read_stokes:
-            raise ValueError('The stokes parameters have not been loaded and polarization cannot be calculated.')
+            raise ValueError(
+                "The stokes parameters have not been loaded and polarization cannot be calculated."
+            )
 
         # Instrument defaults (interpretation: in the same frame as this call)
-        if self.is_instrument_loaded and energy_range is None and self.instrument_polarization_energy_range is not None:
+        if (
+            self.is_instrument_loaded
+            and energy_range is None
+            and self.instrument_polarization_energy_range is not None
+        ):
             energy_range_vals = self.instrument_polarization_energy_range
             energy_unit_use = self.instrument_polarization_energy_unit
         else:
@@ -1546,15 +2064,25 @@ class MockObservation(object):
             energy_range=energy_range_vals,
             energy_unit=energy_unit_use if energy_unit_use is not None else unit.keV,
             calc_comv=False,
-            frame=frame
+            frame=frame,
         )
 
-        stokes_i, stokes_q, stokes_u, stokes_v, pol_deg, pol_angle, pol_deg_err, pol_angle_err = \
-            self._calc_polarization(
-                self.detected_photons.s0[idx], self.detected_photons.s1[idx],
-                self.detected_photons.s2[idx], self.detected_photons.s3[idx],
-                self.detected_photons.weight[idx]
-            )
+        (
+            stokes_i,
+            stokes_q,
+            stokes_u,
+            stokes_v,
+            pol_deg,
+            pol_angle,
+            pol_deg_err,
+            pol_angle_err,
+        ) = self._calc_polarization(
+            self.detected_photons.s0[idx],
+            self.detected_photons.s1[idx],
+            self.detected_photons.s2[idx],
+            self.detected_photons.s3[idx],
+            self.detected_photons.weight[idx],
+        )
 
         return dict(
             stokes_i=stokes_i * unit.dimensionless_unscaled,
@@ -1567,12 +2095,15 @@ class MockObservation(object):
             pol_angle_errors=pol_angle_err * unit.deg,
             theta_observer=self.theta_observer * unit.deg,
             frame=frame,
-            z=self.z
+            z=self.z,
         )
 
-    @unit.quantity_input(spectral_fit_energy_range=['energy', 'length'])
-    def set_spectral_fit_parameters(self, spectral_fit_energy_range=[8, 40e3]*unit.keV, \
-                                    approx_gaussian_error_num=10):
+    @unit.quantity_input(spectral_fit_energy_range=["energy", "length"])
+    def set_spectral_fit_parameters(
+        self,
+        spectral_fit_energy_range=[8, 40e3] * unit.keV,
+        approx_gaussian_error_num=10,
+    ):
         """
         Configure the energy range and photon-count threshold used for
         spectral fitting.
@@ -1592,8 +2123,11 @@ class MockObservation(object):
         this method with no arguments adopts those parameters as defaults.
         """
 
-        #see if an instrument is loaded with spectral parameters set use them
-        if self.is_instrument_loaded and self.instrument_spectral_energy_range is not None:
+        # see if an instrument is loaded with spectral parameters set use them
+        if (
+            self.is_instrument_loaded
+            and self.instrument_spectral_energy_range is not None
+        ):
             self.spectral_fit_energy_range = self.instrument_spectral_energy_range
             self.spectral_fit_energy_unit = self.instrument_spectral_energy_unit
         else:
@@ -1612,8 +2146,10 @@ class MockObservation(object):
         self.approx_gaussian_error_num = 10
         self.is_set_spectral_fit_parameters = False
 
-    @unit.quantity_input(energy_bin_center=['energy', 'length'])
-    def spectral_fit(self, spectrum, spectrum_error, ph_num, energy_bin_center, sample_num=1e4):
+    @unit.quantity_input(energy_bin_center=["energy", "length"])
+    def spectral_fit(
+        self, spectrum, spectrum_error, ph_num, energy_bin_center, sample_num=1e4
+    ):
         """
         The function that takes a spectrum and fits it with either a cutoff powerlaw (COMP) or Band function in the
         specified energy range provided by the user through the set_spectral_fit_parameters() method.
@@ -1630,13 +2166,16 @@ class MockObservation(object):
 
         if not self.is_set_spectral_fit_parameters:
             raise InputParameterError(
-                'The set_spectral_fit_parameters method needs to be called before spectral fitting can be done.')
+                "The set_spectral_fit_parameters method needs to be called before spectral fitting can be done."
+            )
 
         energy_bin_center = energy_bin_center.to(self.spectral_fit_energy_unit).value
 
-        idx = np.where((energy_bin_center > self.spectral_fit_energy_range[0]) & \
-                       (energy_bin_center <= self.spectral_fit_energy_range[1]) & (
-                                   ph_num > self.approx_gaussian_error_num))
+        idx = np.where(
+            (energy_bin_center > self.spectral_fit_energy_range[0])
+            & (energy_bin_center <= self.spectral_fit_energy_range[1])
+            & (ph_num > self.approx_gaussian_error_num)
+        )
 
         if idx[0].size > 4:
             spectrum = spectrum[idx]
@@ -1646,73 +2185,146 @@ class MockObservation(object):
             data_pts = spectrum.size
 
             # test the Band function fit first and make sure that the fitted energy cant be < 0
-            if normalization/spectrum.max() > 5:
-                normalization*=0.1
-                
+            if normalization / spectrum.max() > 5:
+                normalization *= 0.1
+
             try:
-                max_fev=150000
-                band_fit, band_matrice = curve_fit(band_function, energy_bin_center, spectrum, sigma=spectrum_error, \
-                                               p0=[.3, -5, 100, normalization], maxfev=max_fev)
+                max_fev = 150000
+                band_fit, band_matrice = curve_fit(
+                    band_function,
+                    energy_bin_center,
+                    spectrum,
+                    sigma=spectrum_error,
+                    p0=[0.3, -5, 100, normalization],
+                    maxfev=max_fev,
+                )
             except RuntimeError as e:
-                max_fev=3000000
-                band_fit, band_matrice = curve_fit(band_function, energy_bin_center, spectrum, sigma=spectrum_error, \
-                                               p0=[.3, -5, 100, normalization], maxfev=max_fev)
-            
-            
-            if (band_fit[2] < 0):
-                band_fit, band_matrice = curve_fit(band_function, energy_bin_center, spectrum, sigma=spectrum_error, \
-                                                   p0=[.3, -5, 100, normalization], maxfev=max_fev,
-                                                   bounds=([-np.inf, -np.inf, 0, 0], [np.inf, np.inf, np.inf, np.inf]))
+                max_fev = 3000000
+                band_fit, band_matrice = curve_fit(
+                    band_function,
+                    energy_bin_center,
+                    spectrum,
+                    sigma=spectrum_error,
+                    p0=[0.3, -5, 100, normalization],
+                    maxfev=max_fev,
+                )
+
+            if band_fit[2] < 0:
+                band_fit, band_matrice = curve_fit(
+                    band_function,
+                    energy_bin_center,
+                    spectrum,
+                    sigma=spectrum_error,
+                    p0=[0.3, -5, 100, normalization],
+                    maxfev=max_fev,
+                    bounds=([-np.inf, -np.inf, 0, 0], [np.inf, np.inf, np.inf, np.inf]),
+                )
             # calculate chi squared
-            band_chi_sq = ((band_function(energy_bin_center, band_fit[0], band_fit[1], band_fit[2],
-                                          band_fit[3]) - spectrum) ** 2 / spectrum_error ** 2).sum()
+            band_chi_sq = (
+                (
+                    band_function(
+                        energy_bin_center,
+                        band_fit[0],
+                        band_fit[1],
+                        band_fit[2],
+                        band_fit[3],
+                    )
+                    - spectrum
+                )
+                ** 2
+                / spectrum_error**2
+            ).sum()
 
             # now test the comp function and make sure that the fitted energy cant be < 0
-            comp_fit, comp_matrice = curve_fit(comptonized_function, energy_bin_center, spectrum, sigma=spectrum_error, \
-                                               p0=[.3, 100, normalization])
-            if (comp_fit[1] < 0):
-                comp_fit, comp_matrice = curve_fit(comptonized_function, energy_bin_center, spectrum,
-                                                   sigma=spectrum_error, \
-                                                   p0=[.3, 100, normalization],
-                                                   bounds=([-np.inf, 0, 0], [np.inf, np.inf, np.inf]))
+            comp_fit, comp_matrice = curve_fit(
+                comptonized_function,
+                energy_bin_center,
+                spectrum,
+                sigma=spectrum_error,
+                p0=[0.3, 100, normalization],
+            )
+            if comp_fit[1] < 0:
+                comp_fit, comp_matrice = curve_fit(
+                    comptonized_function,
+                    energy_bin_center,
+                    spectrum,
+                    sigma=spectrum_error,
+                    p0=[0.3, 100, normalization],
+                    bounds=([-np.inf, 0, 0], [np.inf, np.inf, np.inf]),
+                )
 
             # calcualate chi squared
-            comp_chi_sq = ((comptonized_function(energy_bin_center, comp_fit[0], comp_fit[1],
-                                                 comp_fit[2]) - spectrum) ** 2 / spectrum_error ** 2).sum()
+            comp_chi_sq = (
+                (
+                    comptonized_function(
+                        energy_bin_center, comp_fit[0], comp_fit[1], comp_fit[2]
+                    )
+                    - spectrum
+                )
+                ** 2
+                / spectrum_error**2
+            ).sum()
 
             # test for chi sq equivalence
             if band_chi_sq != comp_chi_sq:
                 # do F test
                 dof_c = data_pts - 2 - 1
                 dof_b = data_pts - 3 - 1
-                SS_c = ((comptonized_function(energy_bin_center, comp_fit[0], comp_fit[1],
-                                              comp_fit[2]) - spectrum) ** 2).sum()
-                SS_b = ((band_function(energy_bin_center, band_fit[0], band_fit[1], band_fit[2],
-                                       band_fit[3]) - spectrum) ** 2).sum()
+                SS_c = (
+                    (
+                        comptonized_function(
+                            energy_bin_center, comp_fit[0], comp_fit[1], comp_fit[2]
+                        )
+                        - spectrum
+                    )
+                    ** 2
+                ).sum()
+                SS_b = (
+                    (
+                        band_function(
+                            energy_bin_center,
+                            band_fit[0],
+                            band_fit[1],
+                            band_fit[2],
+                            band_fit[3],
+                        )
+                        - spectrum
+                    )
+                    ** 2
+                ).sum()
 
                 alpha = 0.05  # false positive acceptance rate 5%
-                F = ((comp_chi_sq - band_chi_sq) / (dof_c - dof_b)) / (band_chi_sq / dof_b)
+                F = ((comp_chi_sq - band_chi_sq) / (dof_c - dof_b)) / (
+                    band_chi_sq / dof_b
+                )
                 p = 1 - ss.f.cdf(F, (dof_c - dof_b), dof_b)
                 # print(p, F)
-                if (p < alpha):
-                    model_use = 'b'
+                if p < alpha:
+                    model_use = "b"
                     # print('Using The band function')
                 else:
-                    model_use = 'c'
+                    model_use = "c"
                     # print('Using the Comp function')
             else:
                 # if the two chi squares are equal have to choose the simpler model aka comp
-                model_use = 'c'
+                model_use = "c"
 
             best_fit = np.zeros(4)
             best_fit_errors = np.zeros(3)  # have three elements for alpha, beta, e_0
-            is_large_error = False  # parameter to determine if errors are extremely large
+            is_large_error = (
+                False  # parameter to determine if errors are extremely large
+            )
             # get errors in parameters
             try:
-                if model_use == 'c':
-                    avg_fit, fit_errors = bootstrap_parameters(energy_bin_center, spectrum, spectrum_error,
-                                                               comptonized_function, \
-                                                               comp_fit, sample_num=sample_num)
+                if model_use == "c":
+                    avg_fit, fit_errors = bootstrap_parameters(
+                        energy_bin_center,
+                        spectrum,
+                        spectrum_error,
+                        comptonized_function,
+                        comp_fit,
+                        sample_num=sample_num,
+                    )
                     best_fit[0] = comp_fit[0]
                     best_fit[1] = np.nan  # the comp function has to beta parameter
                     best_fit[2] = comp_fit[1]
@@ -1723,30 +2335,51 @@ class MockObservation(object):
                     best_fit_errors[2] = fit_errors[1]
 
                     for i in range(fit_errors.size):
-                        if np.abs(fit_errors[i] + comp_fit[i]) > np.ceil(np.abs(3 * comp_fit[i])):
+                        if np.abs(fit_errors[i] + comp_fit[i]) > np.ceil(
+                            np.abs(3 * comp_fit[i])
+                        ):
                             is_large_error = True
 
                 else:
-                    avg_fit, fit_errors = bootstrap_parameters(energy_bin_center, spectrum, spectrum_error,
-                                                               band_function, \
-                                                               band_fit, sample_num=sample_num)
+                    avg_fit, fit_errors = bootstrap_parameters(
+                        energy_bin_center,
+                        spectrum,
+                        spectrum_error,
+                        band_function,
+                        band_fit,
+                        sample_num=sample_num,
+                    )
                     best_fit = band_fit
                     best_fit_errors = fit_errors[:-1]
 
                     for i in range(best_fit_errors.size):
-                        if np.abs(best_fit_errors[i] + best_fit[i]) > np.ceil(np.abs(3 * best_fit[i])):
+                        if np.abs(best_fit_errors[i] + best_fit[i]) > np.ceil(
+                            np.abs(3 * best_fit[i])
+                        ):
                             is_large_error = True
 
                 # print(best_fit, fit_errors, model_use) #can get really large errors so in processing output need to deal with that
 
                 # if we have large errors or if the error is 0 (unconstrained parameters) set things to be null
                 if (np.where(best_fit_errors == 0)[0].size > 0) or (is_large_error):
-                    best_fit, best_fit_errors, model_use = np.zeros(4) * np.nan, np.zeros(3) * np.nan, ''
+                    best_fit, best_fit_errors, model_use = (
+                        np.zeros(4) * np.nan,
+                        np.zeros(3) * np.nan,
+                        "",
+                    )
 
             except RuntimeError:
                 # errors couldnt converge therefore set fit and errors to be 0
-                best_fit, best_fit_errors, model_use = np.zeros(4) * np.nan, np.zeros(3) * np.nan, ''
+                best_fit, best_fit_errors, model_use = (
+                    np.zeros(4) * np.nan,
+                    np.zeros(3) * np.nan,
+                    "",
+                )
         else:
-            best_fit, best_fit_errors, model_use = np.zeros(4) * np.nan, np.zeros(3) * np.nan, ''
+            best_fit, best_fit_errors, model_use = (
+                np.zeros(4) * np.nan,
+                np.zeros(3) * np.nan,
+                "",
+            )
 
         return best_fit, best_fit_errors, model_use
