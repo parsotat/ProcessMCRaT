@@ -20,11 +20,17 @@ MockObservation
     object or a previously saved event file.
 """
 
+from __future__ import annotations
+
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+
 import numpy as np
+import numpy.typing as npt
+
 import scipy.stats as ss
 from astropy import constants as const
 from astropy import units as unit
-from astropy.cosmology import FlatLambdaCDM, Planck18
+from astropy.cosmology import FLRW, FlatLambdaCDM, Planck18
 from astropy.modeling import InputParameterError
 from astropy.stats import bayesian_blocks
 from astropy.units import UnitsError
@@ -34,6 +40,17 @@ from processmcrat import McratSimLoad, PhotonList, curdir
 
 from .mclib import *
 from .mclib import _has_energy_in_denominator
+
+#section for typing, setting aliases
+FloatArray = npt.NDArray[np.floating]
+IntArray = npt.NDArray[np.integer]
+BoolArray = npt.NDArray[bool]
+QuantityLike = Union[unit.Quantity, FloatArray, Sequence[float]]
+EnergyRange = unit.Quantity  # length-2 Quantity [E_min, E_max]
+TimeRange = Tuple[float, float]
+FrameType = str  # 'source' or 'observer'
+OutputType = str  # 'iso' or 'flux'
+
 
 
 class ObservedPhotonList(PhotonList):
@@ -67,28 +84,28 @@ class ObservedPhotonList(PhotonList):
     """
 
     def __init__(
-        self,
-        r0,
-        r1,
-        r2,
-        p0,
-        p1,
-        p2,
-        p3,
-        weight,
-        scatterings,
-        file_index,
-        t_detect,
-        comv_p0=None,
-        comv_p1=None,
-        comv_p2=None,
-        comv_p3=None,
-        s0=None,
-        s1=None,
-        s2=None,
-        s3=None,
-        photon_type=None,
-    ):
+            self,
+            r0: QuantityLike,
+            r1: QuantityLike,
+            r2: QuantityLike,
+            p0: QuantityLike,
+            p1: QuantityLike,
+            p2: QuantityLike,
+            p3: QuantityLike,
+            weight: QuantityLike,
+            scatterings: QuantityLike,
+            file_index: QuantityLike,
+            t_detect: QuantityLike,
+            comv_p0: Optional[QuantityLike] = None,
+            comv_p1: Optional[QuantityLike] = None,
+            comv_p2: Optional[QuantityLike] = None,
+            comv_p3: Optional[QuantityLike] = None,
+            s0: Optional[QuantityLike] = None,
+            s1: Optional[QuantityLike] = None,
+            s2: Optional[QuantityLike] = None,
+            s3: Optional[QuantityLike] = None,
+            photon_type: Optional[Sequence[Any]] = None,
+    ) -> None:
         """
         Creates a list of photons that have been mock detected by a specified observer.
 
@@ -134,7 +151,7 @@ class ObservedPhotonList(PhotonList):
             s3=s3,
             photon_type=photon_type,
         )
-        self.detection_time = t_detect
+        self.detection_time: QuantityLike = t_detect
 
 
 class Instrument(object):
@@ -157,12 +174,12 @@ class Instrument(object):
         polarization_energy_range=["energy", "length"],
     )
     def __init__(
-        self,
-        name="default instrument",
-        spectral_energy_range=None,
-        lightcurve_energy_range=None,
-        polarization_energy_range=None,
-    ):
+            self,
+            name: str = "default instrument",
+            spectral_energy_range: Optional[EnergyRange] = None,
+            lightcurve_energy_range: Optional[EnergyRange] = None,
+            polarization_energy_range: Optional[EnergyRange] = None,
+    ) -> None:
         """
         Create an instrument definition with optional bandpasses.
 
@@ -184,31 +201,29 @@ class Instrument(object):
             uses its own default or an explicitly passed range.
         """
 
-        self.name = name
-        self.spectral_energy_range = spectral_energy_range
-        # self.spectral_energy_unit = spectral_energy_unit
-        self.lightcurve_energy_range = lightcurve_energy_range
-        # self.lightcurve_energy_unit = lightcurve_energy_unit
-        self.polarization_energy_range = polarization_energy_range
-        # self.polarization_energy_unit = polarization_energy_unit
+        self.name: str = name
+        self.spectral_energy_range: Optional[EnergyRange] = spectral_energy_range
+        self.lightcurve_energy_range: Optional[EnergyRange] = lightcurve_energy_range
+        self.polarization_energy_range: Optional[EnergyRange] = polarization_energy_range
 
 
 class MockObservation(object):
     def __init__(
-        self,
-        theta_observer,
-        acceptancetheta_observer,
-        r_observer,
-        frames_per_sec,
-        hydrosim_dim=2,
-        phi_observer=0,
-        acceptancephi_observer=0,
-        mcratsimload_obj=None,
-        id=None,
-        directory=None,
-        z=0.0,
-        cosmology=Planck18,
-    ):
+            self,
+            theta_observer: float,
+            acceptancetheta_observer: float,
+            r_observer: float,
+            frames_per_sec: float,
+            hydrosim_dim: int = 2,
+            phi_observer: float = 0.0,
+            acceptancephi_observer: float = 0.0,
+            mcratsimload_obj: Optional[McratSimLoad] = None,
+            id: Optional[str] = None,
+            directory: Optional[str] = None,
+            z: float = 0.0,
+            cosmology: FLRW = Planck18,
+    ) -> None:
+
         """
         Construct a mock observation for a given MCRaT simulation output.
 
@@ -273,7 +288,17 @@ class MockObservation(object):
         self.is_instrument_loaded = False
         self.is_set_spectral_fit_parameters = False
 
+        self.z: float
+        self.cosmology: FLRW
+        self._one_plus_z: float
+        self._dl: Optional[unit.Quantity]
+        self._dm: Optional[unit.Quantity]
+        self._inv_fourpi_dl2: Optional[float]
+        self._inv_fourpi_dm2: Optional[float]
+
         self.set_cosmology(z, cosmology)
+
+        self.detected_photons: ObservedPhotonList
 
         if mcratsimload_obj is not None:
             self.read_stokes = mcratsimload_obj.read_stokes
@@ -467,13 +492,13 @@ class MockObservation(object):
             obs_id = self.create_obs_id(id)
             self.read_event_file(obs_id, directory=directory)
 
-    def set_cosmology(self, z, cosmology=Planck18):
+    def set_cosmology(self, z: float, cosmology: FLRW = Planck18) -> None:
         """Set or update cosmology post-init."""
         self.z = z
         self.cosmology = cosmology
         self._update_cosmology_factors()
 
-    def _update_cosmology_factors(self):
+    def _update_cosmology_factors(self) -> None:
         """Cache commonly-used cosmology scalars to avoid repeated astropy calls."""
         self._one_plus_z = 1.0 + float(self.z)
         if self.z > 0:
@@ -490,7 +515,9 @@ class MockObservation(object):
             self._inv_fourpi_dl2 = None
             self._inv_fourpi_dm2 = None
 
-    def _validate_frame_output(self, frame, output):
+    def _validate_frame_output(
+            self, frame: FrameType, output: OutputType
+        ) -> Tuple[FrameType, OutputType]:
         frame = str(frame).lower()
         output = str(output).lower()
         if frame not in ("source", "observer"):
@@ -503,19 +530,21 @@ class MockObservation(object):
             raise ValueError("cosmology must be provided when output='flux'.")
         return frame, output
 
-    def _time_to_source(self, t, frame):
+    def _time_to_source(self, t: Union[float, Sequence[float]], frame: FrameType) -> FloatArray:
         """Convert a scalar/array time from requested frame to source frame."""
         if frame == "observer":
             return np.asarray(t) / self._one_plus_z
         return np.asarray(t)
 
-    def _time_to_observer(self, t, frame):
+    def _time_to_observer(self, t: Union[float, Sequence[float]], frame: FrameType) -> FloatArray:
         """Convert a scalar/array time from source frame to requested frame."""
         if frame == "observer":
             return np.asarray(t) * self._one_plus_z
         return np.asarray(t)
 
-    def _energy_to_source(self, energy_range, frame):
+    def _energy_to_source(
+        self, energy_range: Union[float, Sequence[float]], frame: FrameType
+        ) -> Optional[FloatArray]:
         """
         Convert an energy array [Emin, Emax] from requested frame to source frame.
 
@@ -532,13 +561,15 @@ class MockObservation(object):
             return energy_range * self._one_plus_z
         return energy_range
 
-    def _energy_to_observer(self, energy_vals, frame):
+    def _energy_to_observer(
+        self, energy_vals: Union[float, Sequence[float]], frame: FrameType
+        ) -> Optional[FloatArray]:
         """Convert energy axis values from source to requested frame."""
         if frame == "observer":
             return np.asarray(energy_vals) / self._one_plus_z
         return np.asarray(energy_vals)
 
-    def _cosmo_energy_flux_scale(self):
+    def _cosmo_energy_flux_scale(self) -> float:
         """
         Scale factor for converting isotropic-equivalent energy luminosity to observed energy flux.
 
@@ -550,7 +581,7 @@ class MockObservation(object):
         """
         return self._inv_fourpi_dl2
 
-    def _cosmo_photon_rate_scale(self):
+    def _cosmo_photon_rate_scale(self) -> float:
         """
         Scale factor for converting isotropic-equivalent photon rate to observed photon flux rate.
 
@@ -567,7 +598,7 @@ class MockObservation(object):
         """
         return self._inv_fourpi_dm2 / self._one_plus_z
 
-    def _cosmo_photon_spectrum_scale(self):
+    def _cosmo_photon_spectrum_scale(self) -> float:
         """
         Scale factor for converting isotropic-equivalent photon spectrum (counts/s/keV) to observed.
 
@@ -584,7 +615,7 @@ class MockObservation(object):
         """
         return self._inv_fourpi_dm2
 
-    def _cosmo_energy_spectrum_density_scale(self, frame):
+    def _cosmo_energy_spectrum_density_scale(self, frame: FrameType) -> float:
         """
         Scale factor for converting isotropic-equivalent energy spectrum density to observed flux density.
 
@@ -606,7 +637,7 @@ class MockObservation(object):
             return self._inv_fourpi_dl2 / self._one_plus_z
         return self._inv_fourpi_dl2
 
-    def create_obs_id(self, id):
+    def create_obs_id(self, id: str) -> str:
         """
         A convenience function to create the observation id which is used to specify the id that the user provides for
         the MCRaT simulation that is being observed, the observer viewing angle, and the detector location
@@ -634,7 +665,7 @@ class MockObservation(object):
                 + str(self.phi_observer)
             )
 
-    def load_instrument(self, instrument_object):
+    def load_instrument(self, instrument_object: Instrument) -> None:
         """
         Function that loads in an Instrument object that defines spectral, light curve, and polarization energy ranges
 
@@ -680,7 +711,7 @@ class MockObservation(object):
 
         self.is_instrument_loaded = True
 
-    def unload_instrument(self):
+    def unload_instrument(self) -> None:
         """
         Function that unloads a previously loaded instrument and prevents its energy ranges from being used.
         The class then goes back to defaulting to calculating energy integrated quantities, unless energy range is passed
@@ -696,7 +727,10 @@ class MockObservation(object):
         self.instrument_polarization_energy_range = None
         self.instrument_polarization_energy_unit = None
 
-    def save_event_file(self, id, save_directory=None, appendfile=False):
+    def save_event_file(
+            self, id: str, save_directory: Optional[str] = None, appendfile: bool = False
+        ) -> None:
+
         """
         Save observed photons into text file. this allows the user to simply read this file in the future by providing
         the unique id and the directory where the event file is located.
@@ -763,7 +797,7 @@ class MockObservation(object):
             fmt="%.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %d %d %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %.18e %s",
         )
 
-    def read_event_file(self, obs_id, directory=None):
+    def read_event_file(self, obs_id: str, directory: Optional[str] = None) -> None:
         """
         function to read in an event file
 
@@ -843,14 +877,14 @@ class MockObservation(object):
         )
 
     def _select_photons(
-        self,
-        times,
-        photon_type=None,
-        energy_range=None,
-        energy_unit=unit.keV,
-        calc_comv=False,
-        frame="source",
-    ):
+            self,
+            times: TimeRange,
+            photon_type: Optional[str] = None,
+            energy_range: Optional[Sequence[float]] = None,
+            energy_unit: unit.Unit = unit.keV,
+            calc_comv: bool = False,
+            frame: FrameType = "source",
+        ) -> Tuple[IntArray]:
         """
         Select photons in a given time and energy interval, with optional
         filtering by photon type.
@@ -942,20 +976,36 @@ class MockObservation(object):
         return idx
 
     def _time_iterator(
-        self,
-        times,
-        lc_unit,
-        photon_type=None,
-        energy_range=None,
-        energy_unit=unit.keV,
-        fit_spectrum=False,
-        spectrum_energy_range=[10**-7, 10**5],
-        spectrum_delta_energy=1.25,
-        spectrum_energy_unit=unit.keV,
-        spectral_sample_num=1e3,
-        frame="source",
-        output="iso",
-    ):
+            self,
+            times: Sequence[float],
+            lc_unit: unit.Unit,
+            photon_type: Optional[str] = None,
+            energy_range: Optional[Sequence[float]] = None,
+            energy_unit: unit.Unit = unit.keV,
+            fit_spectrum: bool = False,
+            spectrum_energy_range: Optional[Sequence[float]] = None,
+            spectrum_delta_energy: float = 1.25,
+            spectrum_energy_unit: unit.Unit = unit.keV,
+            spectral_sample_num: int = 10 ** 3,
+            frame: FrameType = "source",
+            output: OutputType = "iso",
+        ) -> Tuple[
+            FloatArray,  # lc
+            FloatArray,  # lc_err
+            FloatArray,  # ph_num
+            FloatArray,  # num_scatt
+            FloatArray,  # pol_deg
+            FloatArray,  # stokes_i
+            FloatArray,  # stokes_q
+            FloatArray,  # stokes_u
+            FloatArray,  # stokes_v
+            FloatArray,  # pol_angle
+            FloatArray,  # pol_err
+            FloatArray,  # fit
+            FloatArray,  # fit_error
+            npt.NDArray[np.str_],  # model_use
+        ]:
+
         """
         Iterate over time bins and compute light-curve and time-resolved
         polarization (and optionally spectra) in each bin.
@@ -1138,7 +1188,7 @@ class MockObservation(object):
             model_use,
         )
 
-    def _solid_angle(self):
+    def _solid_angle(self) -> float:
         """
         Calculate the solid angle geometric factor to make the observations isotropic equivalent quantities.
 
@@ -1271,20 +1321,20 @@ class MockObservation(object):
 
     @unit.quantity_input(energy_range=["energy", "length"])
     def lightcurve(
-        self,
-        time_start=0,
-        time_end=0,
-        dt=0,
-        time_array=None,
-        lc_unit=unit.erg / unit.s,
-        photon_type=None,
-        energy_range=None,
-        variable_t_bins=False,
-        fit_spectrum=False,
-        spectral_sample_num=1e4,
-        frame="source",
-        output="iso",
-    ):
+            self,
+            time_start: float = 0.0,
+            time_end: float = 0.0,
+            dt: float = 0.0,
+            time_array: Optional[Sequence[float]] = None,
+            lc_unit: unit.Unit = unit.erg / unit.s,
+            photon_type: Optional[str] = None,
+            energy_range: Optional[EnergyRange] = None,
+            variable_t_bins: bool = False,
+            fit_spectrum: bool = False,
+            spectral_sample_num: int = 10 ** 4,
+            frame: FrameType = "source",
+            output: OutputType = "iso",
+        ) -> Dict[str, Any]:
         """
         Calculate a mock light curve and associated time-resolved quantities.
 
@@ -1487,19 +1537,32 @@ class MockObservation(object):
         return lc_dict
 
     def _energy_iterator(
-        self,
-        time_min,
-        time_max,
-        spectrum_unit,
-        energy_min,
-        energy_max,
-        energy_unit=unit.keV,
-        photon_type=None,
-        calc_comv=False,
-        frame="source",
-        output="iso",
-        integrated=False,
-    ):
+            self,
+            time_min: float,
+            time_max: float,
+            spectrum_unit: unit.Unit,
+            energy_min: FloatArray,
+            energy_max: FloatArray,
+            energy_unit: unit.Unit = unit.keV,
+            photon_type: Optional[str] = None,
+            calc_comv: bool = False,
+            frame: FrameType = "source",
+            output: OutputType = "iso",
+            integrated: bool = False,
+        ) -> Tuple[
+            FloatArray,  # spectrum
+            FloatArray,  # spectrum_error
+            FloatArray,  # ph_num
+            FloatArray,  # num_scatt
+            FloatArray,  # pol_deg
+            FloatArray,  # stokes_i
+            FloatArray,  # stokes_q
+            FloatArray,  # stokes_u
+            FloatArray,  # stokes_v
+            FloatArray,  # pol_angle
+            FloatArray,  # pol_err
+    ]:
+
         """
         Iterates over a range of energies to calculate spectra and energy dependent polarization.
         Normalizes spectrum by the solid angle subtended by the detector to get isotropic equivalent values.
@@ -1668,21 +1731,21 @@ class MockObservation(object):
         energy_bins=["energy", "length"],
     )
     def spectrum(
-        self,
-        time_start,
-        time_end,
-        spectrum_unit=unit.erg / unit.s / unit.keV,
-        energy_range=[10**-7, 10**5] * unit.keV,
-        delta_energy=10 ** (0.1) * unit.keV,
-        energy_bins=None,
-        photon_type=None,
-        fit_spectrum=False,
-        sample_num=1e4,
-        calc_comv=False,
-        frame="source",
-        output="iso",
-        integrated=None,
-    ):
+            self,
+            time_start: float,
+            time_end: float,
+            spectrum_unit: unit.Unit = unit.erg / unit.s / unit.keV,
+            energy_range: EnergyRange = [10 ** -7, 10 ** 5] * unit.keV,
+            delta_energy: unit.Quantity = 10 ** 0.1 * unit.keV,
+            energy_bins: Optional[unit.Quantity] = None,
+            photon_type: Optional[str] = None,
+            fit_spectrum: bool = False,
+            sample_num: int = 10 ** 4,
+            calc_comv: bool = False,
+            frame: FrameType = "source",
+            output: OutputType = "iso",
+            integrated: Optional[bool] = None,
+        ) -> Dict[str, Any]:
         """
         Calculate a time-integrated spectrum and energy-resolved quantities
         over a specified time interval. Time and energy cuts are converted to
@@ -1996,8 +2059,14 @@ class MockObservation(object):
 
     @unit.quantity_input(energy_range=["energy", "length"])
     def polarization(
-        self, time_start, time_end, photon_type=None, energy_range=None, frame="source"
-    ):
+            self,
+            time_start: float,
+            time_end: float,
+            photon_type: Optional[str] = None,
+            energy_range: Optional[EnergyRange] = None,
+            frame: FrameType = "source",
+        ) -> Dict[str, Any]:
+
         """
         Calculate net polarization over a specified time and energy interval.
 
@@ -2100,10 +2169,10 @@ class MockObservation(object):
 
     @unit.quantity_input(spectral_fit_energy_range=["energy", "length"])
     def set_spectral_fit_parameters(
-        self,
-        spectral_fit_energy_range=[8, 40e3] * unit.keV,
-        approx_gaussian_error_num=10,
-    ):
+            self,
+            spectral_fit_energy_range: EnergyRange = [8, 40e3] * unit.keV,
+            approx_gaussian_error_num: int = 10,
+        ) -> None:
         """
         Configure the energy range and photon-count threshold used for
         spectral fitting.
@@ -2136,7 +2205,7 @@ class MockObservation(object):
         self.approx_gaussian_error_num = approx_gaussian_error_num
         self.is_set_spectral_fit_parameters = True
 
-    def unset_spectral_fit_parameters(self):
+    def unset_spectral_fit_parameters(self) -> None:
         """
         Unloads the specified spectral fit parameters, replacing them with the defaults.
         :return: None
@@ -2148,8 +2217,14 @@ class MockObservation(object):
 
     @unit.quantity_input(energy_bin_center=["energy", "length"])
     def spectral_fit(
-        self, spectrum, spectrum_error, ph_num, energy_bin_center, sample_num=1e4
-    ):
+            self,
+            spectrum: FloatArray,
+            spectrum_error: FloatArray,
+            ph_num: FloatArray,
+            energy_bin_center: unit.Quantity,
+            sample_num: int = 10 ** 4,
+        ) -> Tuple[FloatArray, FloatArray, str]:
+
         """
         The function that takes a spectrum and fits it with either a cutoff powerlaw (COMP) or Band function in the
         specified energy range provided by the user through the set_spectral_fit_parameters() method.
