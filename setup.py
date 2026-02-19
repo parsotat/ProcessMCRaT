@@ -8,10 +8,15 @@ except FileNotFoundError:
     
 with open('requirements.txt') as f:
     required = f.read().splitlines()
-#update version in init as well
+
+# get the version number from the _version file
+with open("batanalysis/_version.py") as f:
+    file_info = f.read().splitlines()
+version = file_info[-1].split("=")[-1].split('"')[1]
+
 setup(
    name= 'processmcrat', #'ProcessMCRaT',
-   version='2.0.4',
+   version=version,
    description='The ProcessMCRaT library is a python package that can be used to process the output of the MCRaT code.',
    license="MIT",
    long_description=long_description,
