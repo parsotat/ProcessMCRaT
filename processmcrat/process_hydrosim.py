@@ -6,6 +6,11 @@ Written by: Tyler Parsotan
 
 """
 
+from __future__ import annotations
+
+from typing import Any, Dict, Optional, Tuple
+import numpy.typing as npt
+
 import os
 
 import astropy as ap
@@ -21,7 +26,7 @@ from processmcrat import curdir
 radiation_dens_const = 4 * const.sigma_sb / const.c
 
 
-def calc_temperature(pres):
+def calc_temperature(pres: u.Quantity) -> u.Quantity:
     """
     Calculate the temperature based on the pressure.
 
@@ -37,17 +42,18 @@ class HydroSim(object):
 
     def __init__(
         self,
-        fileroot_name,
-        file_directory=None,
-        hydrosim_type="flash",
-        coordinate_sys="cartesian",
-        density_scale=1 * u.g / u.cm**3,
-        length_scale=1 * u.cm,
-        velocity_scale=const.c.cgs,
-        hydrosim_dim=2,
-        datatype=None,
-        amr_level=3,
-    ):
+        fileroot_name: str,
+        file_directory: Optional[str] = None,
+        hydrosim_type: str = "flash",
+        coordinate_sys: str = "cartesian",
+        density_scale: u.Quantity = 1 * u.g / u.cm**3,
+        length_scale: u.Quantity = 1 * u.cm,
+        velocity_scale: u.Quantity = const.c.cgs,
+        hydrosim_dim: int = 2,
+        datatype: Optional[str] = None,
+        amr_level: int = 3,
+    ) -> None:
+
         """
         Initalizer for a Hydrosim class
 
@@ -69,13 +75,13 @@ class HydroSim(object):
         if "pluto" in hydrosim_type or "PLUTO" in hydrosim_type:
             if hydrosim_type in ["CHOMBO", "chombo", "Chombo"]:
                 datatype = "hdf5"
-            self.amr_level = amr_level
+            self.amr_level: int = amr_level
             if datatype is None:
                 raise ValueError(
                     "There is no datatype specified for the PLUTO simulation files."
                 )
             else:
-                self.datatype = datatype
+                self.datatype: str = datatype
         else:
             self.datatype = "hdf5"
 
@@ -85,27 +91,33 @@ class HydroSim(object):
             and isinstance(velocity_scale, u.Quantity)
         ):
             if file_directory is not None:
-                self.file_directory = file_directory
+                self.file_directory: str = file_directory
             else:
                 self.file_directory = curdir()
-            self.fileroot_name = fileroot_name
+            self.fileroot_name: str = fileroot_name
 
-            self.coordinate_sys = coordinate_sys
-            self.hydrosim_type = hydrosim_type
-            self.density_scale = density_scale
-            self.length_scale = length_scale
-            self.velocity_scale = velocity_scale
-            self.pressure_scale = density_scale * velocity_scale**2
-            self.magnetic_scale = np.sqrt(4 * np.pi * density_scale * velocity_scale**2)
-            self.time_scale = length_scale / velocity_scale
-            self.spatial_limit_idx = None
-            self.dimensions = hydrosim_dim
+            self.coordinate_sys: str = coordinate_sys
+            self.hydrosim_type: str = hydrosim_type
+            self.density_scale: u.Quantity = density_scale
+            self.length_scale: u.Quantity = length_scale
+            self.velocity_scale: u.Quantity = velocity_scale
+            self.pressure_scale: u.Quantity = density_scale * velocity_scale**2
+            self.magnetic_scale: u.Quantity = np.sqrt(
+                4 * np.pi * density_scale * velocity_scale**2
+            )
+            self.time_scale: u.Quantity = length_scale / velocity_scale
+            self.spatial_limit_idx: Optional[npt.NDArray[np.int_]] = None
+            self.spatial_limit: Optional[Dict[str, Any]] = None
+            self.dimensions: int = hydrosim_dim
+            self.hydro_data: Dict[str, Any] = {}
+            self.frame_num: Optional[str] = None
         else:
             raise ValueError(
                 "Make sure that the density, length and velocity scales have units associated with them."
             )
 
-    def load_frame(self, frame_num):
+
+    def load_frame(self, frame_num: int) -> None:
         """
         Loads a frame of the hydrodynamic simulation
 
@@ -130,7 +142,11 @@ class HydroSim(object):
 
         self.hydro_data = hydro_dict
 
-    def _read_flash_file(self, frame_num, make_1d=True):
+    def _read_flash_file(
+        self,
+        frame_num: str,
+        make_1d: bool = True,
+    ) -> Dict[str, Any]:
         """
         Reads in a flash simulation file.
 
@@ -224,7 +240,12 @@ class HydroSim(object):
 
         return hydro_dict
 
-    def _read_pluto_file(self, frame_num, amr_lvl=None, make_1d=True):
+    def _read_pluto_file(
+        self,
+        frame_num: int | str,
+        amr_lvl: Optional[int] = None,
+        make_1d: bool = True,
+    ) -> Dict[str, Any]:
         """
         Read in a pluto simulation file using the pyPLUTO python module. If this is not installed, this function will not
         work.
@@ -317,8 +338,15 @@ class HydroSim(object):
         return hydro_dict
 
     def apply_spatial_limits(
-        self, x0_min, x0_max, x1_min, x1_max, x2_min=None, x2_max=None
-    ):
+        self,
+        x0_min: u.Quantity,
+        x0_max: u.Quantity,
+        x1_min: u.Quantity,
+        x1_max: u.Quantity,
+        x2_min: Optional[u.Quantity] = None,
+        x2_max: Optional[u.Quantity] = None,
+    ) -> None:
+
         """
         Apply spatial limits to the grid. All quantities should have units associated with them.
         This automatically get applies to getting data from the grid.
@@ -371,7 +399,7 @@ class HydroSim(object):
                 "Make sure that each minimum and maximum coordinate value has astropy units associated with it."
             )
 
-    def reset_spatial_limits(self):
+    def reset_spatial_limits(self) -> None:
         """
         Resets any spatial limits that were set.
 
@@ -379,7 +407,7 @@ class HydroSim(object):
         self.spatial_limit_idx = None
         self.spatial_limit = None
 
-    def get_data(self, key):
+    def get_data(self, key: str) -> Any:
         """
         Get grid data for the key of interest. By default any spatial limits that was specified with the apply_spatial_limits()
         method will be applied.
@@ -397,7 +425,7 @@ class HydroSim(object):
         else:
             raise ValueError(key + " is not a key in the HydroSim object")
 
-    def coordinate_to_cartesian(self):
+    def coordinate_to_cartesian(self) -> Tuple[u.Quantity, u.Quantity]:
         """
         Coordinate conversion between the coordinate system of the hydrodynamic simulation to cartesian coordinates.
 
@@ -428,7 +456,7 @@ class HydroSim(object):
 
         return x, y
 
-    def coordinate_to_spherical(self):
+    def coordinate_to_spherical(self) -> Tuple[u.Quantity, u.Quantity]:
         """
         Coordinate conversion between the coordinate system of the hydrodynamic simulation to 2D spherical coordinates.
 
@@ -462,7 +490,12 @@ class HydroSim(object):
 
         return r, theta * u.rad
 
-    def make_spherical_outflow(self, luminosity, gamma_infinity, r_0):
+    def make_spherical_outflow(
+        self,
+        luminosity: u.Quantity,
+        gamma_infinity: float,
+        r_0: u.Quantity,
+    ) -> None:
         """
         Convience method to overwrite the loaded hydrodynamic grid with values corresponding to a spherical outflow.
         This function overwrites the hydrodata attribute of the object.
