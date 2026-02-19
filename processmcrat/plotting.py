@@ -3,6 +3,11 @@ Basic library for plotting MCRaT simulation data.
 Written by Tyler Parsotan @ OregonState
 
 """
+from __future__ import annotations
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, TypeAlias
+import numpy.typing as npt
+from ._types import FloatArray, QuantityLike
+
 
 import random
 
@@ -23,6 +28,11 @@ quantity_support()
 
 from .mclib import *
 from .mclib import _has_energy_in_denominator
+
+# Typing helpers specific to this module
+SpectrumDict = Dict[str, Any]
+SpectralDictList = Sequence[SpectrumDict]
+FigureAxes: TypeAlias = Tuple[plt.Figure, Any]
 
 # set some default plotting markers and fonts for all plots here
 _angle_symbols = np.array(
@@ -182,7 +192,10 @@ _angle_handles = [
 ]
 
 
-def plot_spectral_fit_hist(spect_dict_list, observational_data=None):
+def plot_spectral_fit_hist(
+    spect_dict_list: SpectralDictList,
+    observational_data: Optional[npt.NDArray[np.float64]] = None,
+) -> Tuple[List[plt.Figure], List[plt.Axes], FloatArray, FloatArray, FloatArray]:
     """
     A convenience function that plots the distribution of the spectral parameters specified in spect_dict_list alongside the
     Yu et al. (2016) Fermi BEST spectral parameters if observational_data=None otherwise the user can set observational_data
@@ -289,8 +302,12 @@ def plot_spectral_fit_hist(spect_dict_list, observational_data=None):
 
 
 def plot_spectrum(
-    spectrum_dict, photon_num_min=10, plot_polarization=False, plot_fit=False
-):
+    spectrum_dict: SpectrumDict,
+    photon_num_min: int = 10,
+    plot_polarization: bool = False,
+    plot_fit: bool = False,
+) -> FigureAxes:
+
     """
     A convenience function that allows the user to plot a mock observed spectrum including energy resolved polarization
     and the best fit function.
@@ -546,8 +563,10 @@ def plot_spectrum(
 
 
 def plot_lightcurve(
-    lightcurve_dict_list, plot_polarization=False, plot_spectral_params=False
-):
+    lightcurve_dict_list: Any,
+    plot_polarization: bool = False,
+    plot_spectral_params: bool = False,
+) -> Tuple[plt.Figure, List[Any]]:
     """
     Convenience function to plot the light curves(s) that are provided and the time resolved polarization and spectral
     fit parameters for the first light curve dictionary provided in lightcurve_dict_list
@@ -910,16 +929,21 @@ def plot_lightcurve(
 
     return f, [lc_panel, epk_ax, spec_panel, beta_ax, pol_panel, pol_angle_ax]
 
-
 def plot_yonetoku_relationship(
-    spect_dict_list,
-    lightcurve_dict_list,
-    observational_data=None,
-    yonetoku_func=get_yonetoku_relationship,
-    plot_polarization=False,
-    polarization_list=None,
-    labels=None,
-):
+    spect_dict_list: Any,
+    lightcurve_dict_list: Any,
+    observational_data: Optional[npt.NDArray[np.float64]] = None,
+    yonetoku_func: Any = get_yonetoku_relationship,
+    plot_polarization: bool = False,
+    polarization_list: Optional[Any] = None,
+    labels: Optional[Sequence[str]] = None,
+) -> Tuple[
+    plt.Figure,
+    plt.Axes,
+    List[matplotlib.lines.Line2D],
+    Optional[matplotlib.colorbar.Colorbar],
+]:
+
     """
     A convenience function that plots the observations specified by the user alongside the Yonetoku relationship. The spectra
     need to be calculated in keV and the light curves need to be binned into 1 s time bins with units of erg/s. Observational
@@ -1182,13 +1206,13 @@ def plot_yonetoku_relationship(
 
     return fig, ax, lines, clb
 
-
 def plot_golenetskii_relationship(
-    lightcurve_dict_list,
-    golenetskii_func=get_golenetskii_relationship,
-    labels=None,
-    luminosity_cutoff=None,
-):
+    lightcurve_dict_list: Any,
+    golenetskii_func: Any = get_golenetskii_relationship,
+    labels: Optional[Sequence[str]] = None,
+    luminosity_cutoff: Optional[float] = None,
+) -> Tuple[plt.Figure, plt.Axes]:
+
     """
     A convience function to plot MCRaT mock observations alongside the golenetskii relationship. The user can pass in a
     function that provides the golenteskii relationship and its upper and lower limits. The user can also specify a cutoff
@@ -1303,13 +1327,13 @@ def plot_golenetskii_relationship(
 
     return fig, ax
 
-
 def plot_amati_relationship(
-    spect_dict_list,
-    lightcurve_dict_list,
-    amati_func=get_amati_relationship,
-    labels=None,
-):
+    spect_dict_list: Any,
+    lightcurve_dict_list: Any,
+    amati_func: Any = get_amati_relationship,
+    labels: Optional[Sequence[str]] = None,
+) -> Tuple[plt.Figure, plt.Axes, List[matplotlib.lines.Line2D]]:
+
     """
     A convience funtion to plot MCRaT mock observations alongside the amati relationship. The user can pass in a
     function that specifies the amati relationship and its upper and lower limits. They can also specify labels that will
@@ -1467,10 +1491,19 @@ def plot_amati_relationship(
 
     return fig, ax, lines
 
-
 def plot_polarization_observer_angle(
-    polarization_dict_list, plot_pol_angle=False, labels=None
-):
+    polarization_dict_list: Any,
+    plot_pol_angle: bool = False,
+    labels: Optional[Sequence[str]] = None,
+) -> Tuple[
+    plt.Figure,
+    Any,
+    FloatArray,
+    FloatArray,
+    FloatArray,
+    FloatArray,
+    FloatArray,
+]:
     """
     A convience function that allows MCRaT mock observed polarizations to be plotted as a function of observer viewing
     angle. The function can just plot the polarization degree or it can plot both the degree and the angle. The user can also
@@ -1639,7 +1672,11 @@ def plot_polarization_observer_angle(
     )
 
 
-def plot_polarization_peak_energy(spect_dict_list, polarization_dict_list, labels=None):
+def plot_polarization_peak_energy(
+    spect_dict_list: Any,
+    polarization_dict_list: Any,
+    labels: Optional[Sequence[str]] = None,
+) -> Tuple[plt.Figure, plt.Axes]:
     """
     Convenience function to plot the polarization degree as a function of spectral peak energy.
 
@@ -1791,7 +1828,10 @@ def plot_polarization_peak_energy(spect_dict_list, polarization_dict_list, label
     return fig, ax
 
 
-def random_photon_index(mcrat_obj, num_ph):
+def random_photon_index(
+    mcrat_obj: Any,
+    num_ph: int,
+) -> Sequence[int]:
     """
     Function that chooses a set of photons randomly from a large set of MCRaT photons for plotting purposes.
 
