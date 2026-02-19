@@ -1,7 +1,10 @@
+from __future__ import annotations
+
 import os
 import pickle
 import shutil
 import tempfile
+from typing import Any, Dict, Optional, Sequence, Tuple
 
 import astropy.units as u
 import numpy as np
@@ -15,9 +18,18 @@ from .mclib import (calc_equal_arrival_time_surface, calc_photon_temp,
                     lorentzBoostVectorized)
 from .process_hydrosim import *
 from .processmcrat import *
+from .processmcrat import McratSimLoad, PhotonList
+from .mockobservations import MockObservation
 
 
-def hydro_position_interpolate(photons, hydro_obj, key):
+from ._types import FloatArray, QuantityLike
+
+
+def hydro_position_interpolate(
+    photons: PhotonList,
+    hydro_obj: HydroSim,
+    key: str,
+) -> Tuple[Any, unit.Quantity]:
     """
     Interpolates the values of the hydrodynamic grid at the locations of a set of MCRaT photons.
 
@@ -95,7 +107,7 @@ def hydro_position_interpolate(photons, hydro_obj, key):
     return data_points, max_diff
 
 
-def load_photon_vs_fluid_quantities(savefile):
+def load_photon_vs_fluid_quantities(savefile: str) -> Dict[str, Any]:
     """
     Loads a saved pickle file with hydrodynamic grid values as a function of photon position in the simulation.
 
@@ -103,8 +115,8 @@ def load_photon_vs_fluid_quantities(savefile):
     :return: dictionary with hydrodyanmic values as a function of photons' locations within the outflow
     """
     with open(savefile + ".pickle", "rb") as f:
-        u = pickle._Unpickler(f)
-        u.encoding = "latin1"
+        u_pk = pickle._Unpickler(f)
+        u_pk.encoding = "latin1"
         (
             Temp_photon_2,
             Temp_flash_2,
@@ -119,7 +131,7 @@ def load_photon_vs_fluid_quantities(savefile):
             U_2,
             V_2,
             obs_theta,
-        ) = u.load()
+        ) = u_pk.load()
 
         return_dict = dict(
             hydro_temp=Temp_flash_2,
@@ -139,15 +151,16 @@ def load_photon_vs_fluid_quantities(savefile):
 
 
 def calculate_photon_vs_fluid_quantities(
-    mcratload_obj,
-    mcrat_obs_list,
-    lc_dict_list,
-    hydrosim_obj,
-    savefile,
-    hydro_frame_min_max,
-    hydrosim_dim=2,
-    spherical_simulation=None,
-):
+    mcratload_obj: McratSimLoad,
+    mcrat_obs_list: Sequence[MockObservation],
+    lc_dict_list: Sequence[Dict[str, Any]],
+    hydrosim_obj: HydroSim,
+    savefile: str,
+    hydro_frame_min_max: Sequence[int],
+    hydrosim_dim: int = 2,
+    spherical_simulation: Optional[Sequence[unit.Quantity]] = None,
+) -> Dict[str, Any]:
+
     """
     Calculates, in parallel, the location of photons of interest in each hydrodynamic frame and the values of the outflow
     near these photons of interest. Thus, we can follow the evolution of the outflow as photons detected in different
@@ -379,34 +392,35 @@ def calculate_photon_vs_fluid_quantities(
     density_scale=["mass density"], length_scale=["length"], velocity_scale=["speed"]
 )
 def calculate_photon_vs_fluid(
-    file_num,
-    file_num_max,
-    file_directory,
-    mcrat_obs_list,
-    lc_dict_list,
-    fileroot_name,
-    hydro_file_directory,
-    hydrosim_type,
-    coordinate_sys,
-    density_scale,
-    length_scale,
-    velocity_scale,
-    datatype,
-    spherical_simulation,
-    Temp_photon,
-    Temp_flash,
-    Avg_R,
-    dist_nearest_photon,
-    ph_num,
-    avg_scatt,
-    avg_gamma,
-    avg_pres,
-    avg_dens,
-    P,
-    Q,
-    U,
-    V,
-):
+    file_num: int,
+    file_num_max: int,
+    file_directory: str,
+    mcrat_obs_list: Sequence[MockObservation],
+    lc_dict_list: Sequence[Dict[str, Any]],
+    fileroot_name: str,
+    hydro_file_directory: str,
+    hydrosim_type: str,
+    coordinate_sys: str,
+    density_scale: unit.Quantity,
+    length_scale: unit.Quantity,
+    velocity_scale: unit.Quantity,
+    datatype: Optional[str],
+    spherical_simulation: Optional[Sequence[unit.Quantity]],
+    Temp_photon: npt.NDArray[np.float64],
+    Temp_flash: npt.NDArray[np.float64],
+    Avg_R: npt.NDArray[np.float64],
+    dist_nearest_photon: npt.NDArray[np.float64],
+    ph_num: npt.NDArray[np.float64],
+    avg_scatt: npt.NDArray[np.float64],
+    avg_gamma: npt.NDArray[np.float64],
+    avg_pres: npt.NDArray[np.float64],
+    avg_dens: npt.NDArray[np.float64],
+    P: npt.NDArray[np.float64],
+    Q: npt.NDArray[np.float64],
+    U: npt.NDArray[np.float64],
+    V: npt.NDArray[np.float64],
+) -> None:
+
     """
     Function that actually calculates the location of the photons of interest in a given hydro frame. It interpolates
     the properties of the outflow near the photons.
