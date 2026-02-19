@@ -1,15 +1,10 @@
-__all__ = [
-        'processmcrat',
-        'mockobservations',
-        'mclib',
-        'plotting'
-        ]
-__version__='2.0.4' # make sure this matches the setup.py
+__all__ = ["processmcrat", "mockobservations", "mclib", "plotting"]
+__version__ = "2.0.4"  # make sure this matches the setup.py
 
-from .processmcrat import *
+from .hydrosim_lib import *
+from .hydrosim_plotting import *
 from .mclib import *
 from .mockobservations import *
 from .plotting import *
 from .process_hydrosim import *
-from .hydrosim_plotting import *
-from .hydrosim_lib import *
+from .processmcrat import *
