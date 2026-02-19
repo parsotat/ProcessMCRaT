@@ -6,6 +6,10 @@ Written by: Tyler Parsotan April 2021
 
 """
 
+from __future__ import annotations
+
+from typing import Optional, Sequence, Tuple, Union
+
 import os
 
 import astropy as ap
@@ -15,30 +19,40 @@ from astropy import constants as const
 from astropy import units as u
 from astropy.units import UnitConversionError
 
+from ._types import (
+    BoolArray,
+    Coords2D,
+    Coords3D,
+    FloatArray,
+    IntArray,
+    QuantityLike,
+)
+
+
 
 class PhotonList(object):
     def __init__(
-        self,
-        r0,
-        r1,
-        r2,
-        p0,
-        p1,
-        p2,
-        p3,
-        weight,
-        scatterings,
-        file_index,
-        comv_p0=None,
-        comv_p1=None,
-        comv_p2=None,
-        comv_p3=None,
-        s0=None,
-        s1=None,
-        s2=None,
-        s3=None,
-        photon_type=None,
-    ):
+            self,
+            r0: QuantityLike,
+            r1: QuantityLike,
+            r2: QuantityLike,
+            p0: QuantityLike,
+            p1: QuantityLike,
+            p2: QuantityLike,
+            p3: QuantityLike,
+            weight: QuantityLike,
+            scatterings: QuantityLike,
+            file_index: QuantityLike,
+            comv_p0: Optional[QuantityLike] = None,
+            comv_p1: Optional[QuantityLike] = None,
+            comv_p2: Optional[QuantityLike] = None,
+            comv_p3: Optional[QuantityLike] = None,
+            s0: Optional[QuantityLike] = None,
+            s1: Optional[QuantityLike] = None,
+            s2: Optional[QuantityLike] = None,
+            s3: Optional[QuantityLike] = None,
+            photon_type: Optional[Sequence[Optional[str]]] = None,
+    ) -> None:
         """
         Iniitalizes the 4 momenta (lab and comoving), position, stokes parameters, weight, number of scatterings,
         and the photon type of each photon in the MCRaT file. Units are cgs units by default.
@@ -64,27 +78,27 @@ class PhotonList(object):
         :param photon_type: Default None or numpy/astropy quantity array of the photons' type (see MCRaT documentation for each photon type)
         """
 
-        self.p0 = p0
-        self.p1 = p1
-        self.p2 = p2
-        self.p3 = p3
-        self.comv_p0 = comv_p0
-        self.comv_p1 = comv_p1
-        self.comv_p2 = comv_p2
-        self.comv_p3 = comv_p3
-        self.r0 = r0
-        self.r1 = r1
-        self.r2 = r2
-        self.s0 = s0
-        self.s1 = s1
-        self.s2 = s2
-        self.s3 = s3
-        self.weight = weight
-        self.scatterings = scatterings
-        self.photon_type = photon_type
-        self.file_index = file_index
+        self.p0: QuantityLike = p0
+        self.p1: QuantityLike = p1
+        self.p2: QuantityLike = p2
+        self.p3: QuantityLike = p3
+        self.comv_p0: Optional[QuantityLike] = comv_p0
+        self.comv_p1: Optional[QuantityLike] = comv_p1
+        self.comv_p2: Optional[QuantityLike] = comv_p2
+        self.comv_p3: Optional[QuantityLike] = comv_p3
+        self.r0: QuantityLike = r0
+        self.r1: QuantityLike = r1
+        self.r2: QuantityLike = r2
+        self.s0: Optional[QuantityLike] = s0
+        self.s1: Optional[QuantityLike] = s1
+        self.s2: Optional[QuantityLike] = s2
+        self.s3: Optional[QuantityLike] = s3
+        self.weight: QuantityLike = weight
+        self.scatterings: QuantityLike = scatterings
+        self.photon_type: Optional[Sequence[Optional[str]]] = photon_type
+        self.file_index: QuantityLike = file_index
 
-    def get_energies(self, unit=u.keV):
+    def get_energies(self, unit: u.Unit = u.keV) -> FloatArray:
         """
         Gets the energies of the photons
 
@@ -98,7 +112,7 @@ class PhotonList(object):
             x = self.p0 * (const.c.cgs.value * u.erg)
             return x.to(unit, equivalencies=u.spectral()).value
 
-    def get_comv_energies(self, unit=u.keV):
+    def get_comv_energies(self, unit: u.Unit = u.keV) -> FloatArray:
         """
         Gets the comoving energies of the photons. Only works if there was comving photon energy loaded from the mcdata
         file.
@@ -113,7 +127,7 @@ class PhotonList(object):
             x = self.comv_p0 * (const.c.cgs.value * u.erg)
             return x.to(unit, equivalencies=u.spectral()).value
 
-    def get_spherical_coordinates(self, dimensions):
+    def get_spherical_coordinates(self, dimensions: int) -> Tuple[QuantityLike, u.Quantity]:
         """
         Converts the photons' cartesian coordinates to either 2D spherical coordinates (by projecting the photons onto a
         x,y grid) or in 3D spherical coordinates.
@@ -141,7 +155,7 @@ class PhotonList(object):
 
         return R_photon, Theta_photon * u.rad
 
-    def get_cartesian_coordinates(self, dimensions):
+    def get_cartesian_coordinates(self, dimensions: int) -> Union[Coords2D, Coords3D]:
         """
         This method returns either the full 3D cartesian coordinate of each photon or it projects the 3D cartesian
         coordinates onto a 2D cartesian grid and returns the (x,y) coordinates
@@ -162,7 +176,7 @@ class PhotonList(object):
         return coords
 
 
-def curdir():
+def curdir() -> str:
     """
     Get the current working directory.
     """
@@ -171,7 +185,7 @@ def curdir():
 
 
 class McratSimLoad(object):
-    def __init__(self, file_directory=None):
+    def __init__(self, file_directory: Optional[str] = None) -> None:
         """
         Initalized the mload class with the directory that the MCRaT files are located in. By default it uses the current
         working directory
@@ -180,13 +194,24 @@ class McratSimLoad(object):
         """
 
         if file_directory is not None:
-            self.file_directory = file_directory
+            self.file_directory: str = file_directory
         else:
             self.file_directory = curdir()
 
+        self.loaded_photons: Optional[PhotonList] = None
+        self.read_stokes: bool = False
+        self.read_comv: bool = False
+        self.read_type: bool = False
+        self.frame_num: Optional[int] = None
+
     def load_frame(
-        self, frame_num, read_comv=False, read_stokes=False, read_type=False
-    ):
+            self,
+            frame_num: int,
+            read_comv: bool = False,
+            read_stokes: bool = False,
+            read_type: bool = False,
+        ) -> None:
+
         """
         Reads in MCRaT data for current version of MCRaT that outputs data in hdf5 files. Also has support for various
         MCRaT switches that can be turned on by the user. If these switches arent on in the MCRaT simulation that is being

@@ -20,13 +20,8 @@ MockObservation
     object or a previously saved event file.
 """
 
-from __future__ import annotations
-
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
 
 import numpy as np
-import numpy.typing as npt
-
 import scipy.stats as ss
 from astropy import constants as const
 from astropy import units as unit
@@ -42,14 +37,17 @@ from .mclib import *
 from .mclib import _has_energy_in_denominator
 
 #section for typing, setting aliases
-FloatArray = npt.NDArray[np.floating]
-IntArray = npt.NDArray[np.integer]
-BoolArray = npt.NDArray[bool]
-QuantityLike = Union[unit.Quantity, FloatArray, Sequence[float]]
-EnergyRange = unit.Quantity  # length-2 Quantity [E_min, E_max]
-TimeRange = Tuple[float, float]
-FrameType = str  # 'source' or 'observer'
-OutputType = str  # 'iso' or 'flux'
+import numpy.typing as npt
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, Union
+from ._types import (
+    EnergyRange,
+    FrameType,
+    FloatArray,
+    IntArray,
+    OutputType,
+    QuantityLike,
+    TimeRange,
+)
 
 
 
