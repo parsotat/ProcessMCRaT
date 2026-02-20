@@ -1493,7 +1493,7 @@ class MockObservation(object):
 
         # if output= flux add cm^-2 to the lc_unit
         if output == "flux":
-            lc_unit /= unit.cm**2
+            lc_unit /= self._dl.unit**2
 
         # return lc, lc_err, ph_num, num_scatt, pol_deg, stokes_i, stokes_q, stokes_u, stokes_v, pol_angle, pol_err, fit, fit_errors, model_use, times
         lc_dict = dict(
@@ -1939,7 +1939,7 @@ class MockObservation(object):
 
         # if output= flux add cm^-2 to the spectrum unit
         if output == "flux":
-            spectrum_unit /= unit.cm**2
+            spectrum_unit /= self._dl.unit**2
 
         spec_dict = dict(
             spectrum=spectrum * spectrum_unit,
@@ -2259,7 +2259,7 @@ class MockObservation(object):
 
             spectrum /= orig_normalization
             spectrum_error /= orig_normalization
-            normalization=1
+            normalization=np.trapz(spectrum, x=energy_bin_center)
 
             data_pts = spectrum.size
             ep_guess=energy_bin_center[spectrum.argmax()]
