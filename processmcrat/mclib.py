@@ -8,6 +8,7 @@ from __future__ import annotations
 from typing import Any, Callable, Optional, Sequence, Tuple, Union
 
 import numpy as np
+import re
 from astropy import constants as const
 from astropy import units as unit
 from astropy.modeling import InputParameterError
@@ -60,7 +61,7 @@ def band_function(
             * energies[kk] ** (beta)
             * np.exp(beta - alpha)
         )
-    model = model / np.trapz(model, x=energies) * normalization
+    model = model * normalization / np.trapz(model, x=energies)
 
     return model
 
@@ -183,7 +184,7 @@ def comptonized_function(
 
     model = np.empty(energies.size)
     model = (energies**alpha) * np.exp(-energies / break_energy)
-    model = model / np.trapz(model, x=energies) * normalization
+    model = model * normalization / np.trapz(model, x=energies)
 
     return model
 
@@ -378,9 +379,9 @@ def get_yonetoku_data() -> Tuple[FloatArray, FloatArray, FloatArray, FloatArray]
     # need to get the file name off to get the dir mclib is located in
     dir = __file__[::-1].partition("/")[-1][::-1]
     file_data = np.genfromtxt(
-        dir + "/Data_files/GRB_list.dat", dtype="S", usecols=(8, 10), delimiter="\t"
+        dir + "/Data_files/GRB_list.dat", dtype=None, usecols=(8, 10), delimiter="\t", skip_header=1,
     )
-
+    """
     E_p = np.zeros(file_data.shape[0])
     L_iso = np.zeros(file_data.shape[0])
     E_p_err = np.zeros(file_data.shape[0])
@@ -409,6 +410,30 @@ def get_yonetoku_data() -> Tuple[FloatArray, FloatArray, FloatArray, FloatArray]
             )
             count += 1
     L_iso, L_iso_err = L_iso * 1e51, L_iso_err * 1e51
+    """
+
+    # Strictly matches "number ± number" (handles optional spaces and trailing letters like 'b')
+    pattern = re.compile(r"^\s*(\d+(?:\.\d+)?)\s*±\s*(\d+(?:\.\d+)?)")
+
+    E_p, E_p_err = [], []
+    L_iso, L_iso_err = [], []
+
+    for col0, col1 in file_data:
+        m0 = pattern.match(col0)
+        m1 = pattern.match(col1)
+
+        # Only keep rows where BOTH columns contain a valid "value ± error" pair
+        if m0 and m1:
+            E_p.append(float(m0.group(1)))
+            E_p_err.append(float(m0.group(2)))
+            L_iso.append(float(m1.group(1)))
+            L_iso_err.append(float(m1.group(2)))
+
+    E_p = np.array(E_p)
+    E_p_err = np.array(E_p_err)
+    L_iso = np.array(L_iso) * 1e51
+    L_iso_err = np.array(L_iso_err) * 1e51
+
     return E_p, E_p_err, L_iso, L_iso_err
 
 

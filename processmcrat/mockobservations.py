@@ -463,6 +463,22 @@ class MockObservation(object):
 
             self.total_observed_photons = jj.size
 
+            #project MCRAT stokes values into observer frame
+            s0_sel = loaded_photons.s0[jj]
+            s1_sel = loaded_photons.s1[jj]
+            s2_sel = loaded_photons.s2[jj]
+            s3_sel = loaded_photons.s3[jj]
+
+            if self.read_stokes and (s1_sel is not None):
+                s1_sel, s2_sel = self._rotate_stokes_to_observer_frame(
+                    loaded_photons.p1[jj], loaded_photons.p2[jj], loaded_photons.p3[jj],
+                    s1_sel, s2_sel,
+                    self.theta_observer, self.phi_observer if self.hydrosim_dim == 3 else 0.0,
+                    self.hydrosim_dim,
+                    axisymmetric_revolve=False, #(self.hydrosim_dim == 2),
+                )
+
+
             self.detected_photons = ObservedPhotonList(
                 loaded_photons.r0[jj] * unit.cm,
                 loaded_photons.r1[jj] * unit.cm,
@@ -479,10 +495,10 @@ class MockObservation(object):
                 comv_p1=loaded_photons.comv_p1[jj],
                 comv_p2=loaded_photons.comv_p2[jj],
                 comv_p3=loaded_photons.comv_p3[jj],
-                s0=loaded_photons.s0[jj],
-                s1=loaded_photons.s1[jj],
-                s2=loaded_photons.s2[jj],
-                s3=loaded_photons.s3[jj],
+                s0=s0_sel,
+                s1=s1_sel,
+                s2=s2_sel,
+                s3=s3_sel,
                 photon_type=loaded_photons.photon_type[jj],
             )
 
@@ -1979,6 +1995,223 @@ class MockObservation(object):
 
         return spec_dict
 
+    @staticmethod
+    def _rotate_stokes_to_observer_frame(p1, p2, p3,
+                                         s1, s2,
+                                         theta_observer_deg, phi_observer_deg,
+                                         hydrosim_dim,
+                                         rng=None,
+                                         axisymmetric_revolve=False,
+                                         diagnostic=True):
+        """
+        Rotate each photon's local-frame Stokes (Q=s1, U=s2) into a single common
+        observer basis so that summing Q,U over the azimuthal ring correctly
+        cancels for a symmetric source and correctly combines for an asymmetric
+        one. Without this, per-photon Q measured relative to each photon's own
+        (-phi_hat, -theta_hat) axes fails to cancel over azimuth, producing a
+        spurious net Q/U — the frame-summation artefact.
+
+        CONSISTENCY WITH THE MCRaT C CODE
+        ---------------------------------
+        This routine is now bit-for-bit consistent with the lab-frame Stokes
+        convention used in mc_cyclosynch.c (init_bin_stats /
+        accumulate_bin_statistics) and mcrat_scattering.c:
+
+          * Stored +Q axis of each photon:  eQ_i   = -phi_hat(theta_i, phi_i)
+                                                    = -(z_hat x k_i)/|...|
+          * Common reference +Q axis:        eQ_obs = -phi_hat(theta_obs,phi_obs)
+                                                    = (z_hat x n_obs)/|...|
+          * Rotation angle psi measured RIGHT-HANDED about +k_i from eQ_i to the
+            projection of eQ_obs into the photon's transverse plane (matching the
+            C stokes_plane_rotation_angle = atan2((eQ_old x eQ_new).k, eQ_old.eQ_new)).
+          * Mueller rotation M(+psi) IDENTICAL to the C mullerMatrixRotation:
+                Q' = cos(2psi) Q - sin(2psi) U
+                U' = sin(2psi) Q + cos(2psi) U
+
+        Convention (MCRaT / Lundman et al. 2014):
+          +Q along -phi_hat, -Q along -theta_hat, +U 45 deg CLOCKWISE from +Q,
+          chi measured clockwise from +Q toward +U. phi_hat, theta_hat are the
+          azimuthal/polar unit vectors of the spherical system whose radial axis
+          is the photon momentum k.
+
+        Parameters
+        ----------
+        p1, p2, p3 : array-like
+            3D Cartesian photon momentum components. The per-photon azimuth is
+            carried by (p1, p2) and must be numerically resolved (see the
+            diagnostic) for the rotation to cancel a spherical source's Q.
+        s1, s2 : array-like
+            Photon Stokes Q and U in MCRaT's local per-photon frame
+            (referenced to -phi_hat(k_i); see note above).
+        theta_observer_deg, phi_observer_deg : float
+            Observer viewing angles (degrees); phi used only in 3D.
+        hydrosim_dim : {2, 3}
+            Simulation dimensionality (affects only n_obs construction).
+        rng : numpy.random.Generator, optional
+            RNG used ONLY when axisymmetric_revolve=True. Pass a seeded
+            generator for reproducibility.
+        axisymmetric_revolve : bool, optional
+            Set True ONLY for genuine 2D axisymmetric data in which every photon
+            is stored in a single meridional plane and REPRESENTS a full ring of
+            azimuths. Do NOT enable for genuine 3D-propagated data (MCRaT
+            propagates photons in full 3D even with 2D hydro): it would overwrite
+            real azimuths with random ones.
+        diagnostic : bool, optional
+            If True, print statistics of the resolved azimuth atan2(p2,p1) and of
+            the per-photon rotation angle psi. For a correctly rotated symmetric
+            source, mean(psi) ~ 0 and both spread ~uniformly over [-180,180] deg
+            (std ~ 104 deg). A mean(psi) pinned near +/-45 deg is the fingerprint
+            of a reference-axis error; a tiny azimuth spread means the azimuth is
+            numerically unresolved (near-pole observer) and no rotation can
+            recover it.
+
+        Returns
+        -------
+        (s1_common, s2_common) : tuple of ndarray
+            Stokes Q and U rotated into the common observer frame.
+        """
+        if rng is None:
+            rng = np.random.default_rng()
+
+        z_hat = np.array([0.0, 0.0, 1.0])
+
+        p1 = np.asarray(p1, dtype=float)
+        p2 = np.asarray(p2, dtype=float)
+        p3 = np.asarray(p3, dtype=float)
+
+        p = np.vstack([p1, p2, p3])
+        pmag = np.linalg.norm(p, axis=0)
+        N = pmag.size
+
+        # Guard against zero-magnitude momenta (null/zero-weight photons).
+        pmag_safe = np.where(pmag > 0.0, pmag, 1.0)
+
+        # --- Build the per-photon unit propagation vector k -------------------
+        if axisymmetric_revolve:
+            # Genuine 2D axisymmetric data: each stored photon represents a full
+            # ring of azimuths. Revolve to a random azimuth about z, revolving
+            # momentum AND (implicitly, via eQ_i = -(z_hat x k)) the Stokes
+            # reference axis. Assumes stored Stokes are defined at the stored
+            # meridional-plane azimuth.
+            p_perp = np.sqrt(p1 ** 2 + p2 ** 2)
+            phi_ob = rng.uniform(0.0, 2.0 * np.pi, size=N)
+            kx = (p_perp / pmag_safe) * np.cos(phi_ob)
+            ky = (p_perp / pmag_safe) * np.sin(phi_ob)
+            kz = p3 / pmag_safe
+            k = np.vstack([kx, ky, kz])
+        else:
+            # Genuine 3D data: use the real per-photon momentum direction.
+            k = p / pmag_safe
+
+        # --- Observer line-of-sight unit vector n_obs -------------------------
+        th = np.deg2rad(theta_observer_deg)
+        if hydrosim_dim == 3:
+            ph = np.deg2rad(phi_observer_deg)
+            n_obs = np.array([np.sin(th) * np.cos(ph),
+                              np.sin(th) * np.sin(ph),
+                              np.cos(th)])
+        else:
+            # 2D axisymmetric: observer conventionally in the x-z plane.
+            n_obs = np.array([np.sin(th), 0.0, np.cos(th)])
+
+            # --- Photon stored +Q axis: eQ_i = -phi_hat(k) = -(z_hat x k)/|...| ----
+            #     (matches mc_cyclosynch.c accumulate_bin_statistics: eQ_i = -e_phi_i)
+            eQ_i = -np.cross(z_hat, k, axisa=0, axisb=0).T  # (3, N)
+            eQ_norm = np.linalg.norm(eQ_i, axis=0)
+            eQ_safe = eQ_norm > 1e-12
+            eQ_i[:, eQ_safe] /= eQ_norm[eQ_safe]
+            if np.any(~eQ_safe):
+                # k (anti)parallel to z_hat: phi_hat undefined. Use x_hat projected
+                # perpendicular to k as a well-defined fallback axis. (This branch
+                # carries zero net polarisation for a symmetric source anyway.)
+                x_hat = np.array([1.0, 0.0, 0.0])
+                fb = x_hat[:, None] - np.einsum('i,ij->j', x_hat, k) * k
+                fb_norm = np.linalg.norm(fb, axis=0)
+                fb_norm = np.where(fb_norm > 1e-12, fb_norm, 1.0)
+                fb /= fb_norm
+                eQ_i[:, ~eQ_safe] = fb[:, ~eQ_safe]
+
+            # --- Common observer +Q reference axis: eQ_obs = -phi_hat(n_obs) -------
+            #     = (z_hat x n_obs)/|...|  (the post-processing analogue of the C
+            #     init_bin_stats cache: s->eQ_bin = -e_phi_bin at the bin direction).
+            #     This is the OBSERVER meridian, NOT the jet-axis projection; using
+            #     z_hat - (z_hat.n_obs) n_obs instead would sit 90 deg (physical) =
+            #     45 deg (in chi) away and produce the spurious energy-localised Pi.
+            eQ_obs = np.cross(z_hat, n_obs)
+            eQ_obs_norm = np.linalg.norm(eQ_obs)
+            if eQ_obs_norm < 1e-12:
+                # Observer exactly on the pole: phi degenerate. Any fixed sky axis
+                # perpendicular to n_obs will do; Pi ~ 0 by symmetry regardless.
+                eQ_obs = np.array([1.0, 0.0, 0.0])
+                eQ_obs = eQ_obs - np.dot(eQ_obs, n_obs) * n_obs
+                eQ_obs_norm = np.linalg.norm(eQ_obs)
+            eQ_obs = eQ_obs / eQ_obs_norm
+
+            # --- Project the FIXED eQ_obs into each photon's transverse plane ------
+            eQ_obs_perp_k = eQ_obs[:, None] - np.einsum('i,ij->j', eQ_obs, k) * k
+            eop_norm = np.linalg.norm(eQ_obs_perp_k, axis=0)
+            eop_safe = eop_norm > 1e-12
+            eQ_obs_perp_k[:, eop_safe] /= eop_norm[eop_safe]
+            if np.any(~eop_safe):
+                # k parallel to eQ_obs: pick a fallback perp to k. Use z_hat
+                # projected perp to k (defined here, since k along z was caught by
+                # eQ_safe above).
+                fb2 = z_hat[:, None] - np.einsum('i,ij->j', z_hat, k) * k
+                fb2_norm = np.linalg.norm(fb2, axis=0)
+                fb2_norm = np.where(fb2_norm > 1e-12, fb2_norm, 1.0)
+                fb2 /= fb2_norm
+                eQ_obs_perp_k[:, ~eop_safe] = fb2[:, ~eop_safe]
+
+            # --- psi about k: RIGHT-HANDED about +k, eQ_i -> eQ_obs_perp_k ---------
+            #     Identical definition to the C stokes_plane_rotation_angle:
+            #        psi = atan2( (eQ_i x eQ_obs_perp_k).k ,  eQ_i.eQ_obs_perp_k )
+            #     NO extra negations: the sense is fixed here once and for all.
+            cos_psi = np.clip(np.einsum('ij,ij->j', eQ_i, eQ_obs_perp_k), -1.0, 1.0)
+            cross_ie = np.cross(eQ_i, eQ_obs_perp_k, axisa=0, axisb=0).T  # (3, N)
+            sin_psi = np.einsum('ij,ij->j', cross_ie, k)
+            psi = np.arctan2(sin_psi, cos_psi)
+
+            if diagnostic:
+                azi = np.rad2deg(np.arctan2(p2, p1))
+                psi_deg = np.rad2deg(psi)
+                print(">> [_rotate_stokes_to_observer_frame] "
+                      "azimuth atan2(p2,p1) [deg]: std=%.2f min=%.2f max=%.2f"
+                      % (azi.std(), azi.min(), azi.max()))
+                print(">> [_rotate_stokes_to_observer_frame] "
+                      "psi [deg]: std=%.2f min=%.2f max=%.2f mean=%.2f "
+                      "(N=%d, revolve=%s)"
+                      % (psi_deg.std(), psi_deg.min(), psi_deg.max(),
+                         psi_deg.mean(), N, axisymmetric_revolve))
+                if azi.std() < 1.0 and not axisymmetric_revolve:
+                    print(">> [_rotate_stokes_to_observer_frame] WARNING: azimuth "
+                          "spread ~0 deg. Transverse momenta are numerically "
+                          "unresolved (near-pole observer?). No rotation can recover "
+                          "the azimuth; Q cannot cancel by rotation. Consider a "
+                          "larger viewing angle or reporting Pi ~ 0 as symmetry "
+                          "requires.")
+                if np.abs(psi_deg.mean()) > 20.0 and azi.std() > 1.0:
+                    print(">> [_rotate_stokes_to_observer_frame] WARNING: mean(psi)="
+                          "%.2f deg is far from 0 for a well-sampled ring. If the "
+                          "source is symmetric this indicates a reference-axis "
+                          "error (expect ~45 deg if the jet-axis projection is used "
+                          "instead of the observer -phi_hat)." % psi_deg.mean())
+
+            # --- Rotate Stokes by M(+psi) INTO the common observer frame ----------
+            #     IDENTICAL to the C mullerMatrixRotation(psi, s):
+            #        Q' = cos(2psi) Q - sin(2psi) U
+            #        U' = sin(2psi) Q + cos(2psi) U
+            c2 = np.cos(2.0 * psi)
+            s2r = np.sin(2.0 * psi)
+
+            s1 = np.asarray(s1, dtype=float)
+            s2 = np.asarray(s2, dtype=float)
+
+            s1_common = c2 * s1 - s2r * s2
+            s2_common = s2r * s1 + c2 * s2
+
+            return s1_common, s2_common
+
+
     def _calc_polarization(self, s0, s1, s2, s3, weights, mu=1):
         """
         function used to calculate the polarization and its error for a given set of mock observed photons following:
@@ -2002,7 +2235,7 @@ class MockObservation(object):
         u = np.average(s2, weights=weights)
         v = np.average(s3, weights=weights)
         p = np.sqrt(q**2 + u**2)
-        chi = np.rad2deg(0.5 * np.arctan2(u, q))
+        chi = np.rad2deg(0.5 * np.arctan2(-u, q))
         W_2 = np.sum(weights**2)  # np.mean(weights**2) #np.sum(weights**2)
 
         mu_factor = 2 / mu
@@ -2243,6 +2476,7 @@ class MockObservation(object):
             )
 
         energy_bin_center = energy_bin_center.to(self.spectral_fit_energy_unit).value
+        #stop
 
         idx = np.where(
             (energy_bin_center > self.spectral_fit_energy_range[0])
@@ -2251,14 +2485,17 @@ class MockObservation(object):
         )
 
         if idx[0].size > 4:
+
             spectrum = spectrum[idx].copy()
             spectrum_error = spectrum_error[idx].copy()
             energy_bin_center = energy_bin_center[idx].copy()
 
-            orig_normalization = np.trapz(spectrum, x=energy_bin_center)
+            #orig_normalization = np.trapz(spectrum, x=energy_bin_center)
+            #print(f"orig_normalization is {orig_normalization}")
 
-            spectrum /= orig_normalization
-            spectrum_error /= orig_normalization
+
+            #spectrum /= orig_normalization
+            #spectrum_error /= orig_normalization
             normalization=np.trapz(spectrum, x=energy_bin_center)
 
             data_pts = spectrum.size
@@ -2440,7 +2677,9 @@ class MockObservation(object):
                             is_large_error = True
 
                 # restore the normalization
-                best_fit[3] *= orig_normalization
+                #print(f"before modification best_fit[3] is {best_fit[3]}")
+                #best_fit[3] = orig_normalization
+                #print(f"after modification best_fit[3] is {best_fit[3]}")
 
                 # print(best_fit, fit_errors, model_use) #can get really large errors so in processing output need to deal with that
 

@@ -255,9 +255,9 @@ def plot_photon_vs_fluid_quantities(
                             os.path.join(savedir, filename), bbox_inches="tight"
                         )
 
-
+"""
 def scale_photon_weights(weights, scale, power=2):
-    """
+    "
     Scales the photon weights for plotting purposes. The scaling follows this function:
     new_weight=scale*(1+np.log10(weights/weights.min()))**power
 
@@ -265,8 +265,37 @@ def scale_photon_weights(weights, scale, power=2):
     :param scale: a scale that can be used as a multiplier
     :param power: The power of raising the log weights
     :return: array of the new rescaled weights
-    """
+    "
     return scale * (1 + np.log10(weights / weights.min())) ** power
+"""
+
+
+def scale_photon_weights(weights, scale, power=2, min_pct=5, max_pct=99.5, min_size=1.0):
+    """
+    Scales photon weights smoothly in log-space using percentile clipping.
+
+    :param weights: array of photon weights
+    :param scale: maximum marker size (in points^2) for the brightest photons
+    :param power: exponent controlling contrast between bright and dim photons
+    :param min_pct: lower percentile floor to clip extreme numerical underflows (e.g. 1e-300)
+    :param max_pct: upper percentile ceiling to prevent single-photon blowups
+    :param min_size: minimum visible marker size (in points^2)
+    :return: array of rescaled marker sizes
+    """
+    log_w = np.log10(np.maximum(weights, 1e-300))
+
+    # Anchor to percentiles instead of absolute min/max
+    w_min = np.percentile(log_w, min_pct)
+    w_max = np.percentile(log_w, max_pct)
+
+    # Fallback if all weights in the frame are nearly identical
+    if w_max <= w_min:
+        return np.full_like(weights, scale * 0.5, dtype=float)
+
+    # Clip and normalize cleanly into [0, 1]
+    norm = np.clip((log_w - w_min) / (w_max - w_min), 0.0, 1.0)
+
+    return min_size + scale * (norm ** power)
 
 
 def plot_photon_fluid_EATS(

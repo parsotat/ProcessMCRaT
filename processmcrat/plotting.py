@@ -4,7 +4,8 @@ Written by Tyler Parsotan @ OregonState
 
 """
 from __future__ import annotations
-from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, TypeAlias
+from collections.abc import Mapping, Sequence
+from typing import Any, Dict, Iterable, List, Optional, Sequence, Tuple, TypeAlias, Union
 import numpy.typing as npt
 from ._types import FloatArray, QuantityLike
 
@@ -300,6 +301,132 @@ def plot_spectral_fit_hist(
 
     return figs, axes, alphas, betas, peak_energies
 
+def compute_band_band(
+    energies,
+    fit: dict,
+    fit_errors: dict,
+    n_samples: int = 300,
+):
+    """
+    1σ band for the Band model.
+
+    Parameters
+    ----------
+    energies : array or Quantity
+        spectrum_dict["energy_bin_center"][idx]
+    fit : dict
+        spectrum_dict["fit"] for Band, with keys:
+        alpha, beta, break_energy, normalization
+    fit_errors : dict
+        spectrum_dict["fit_errors"] for Band, with keys:
+        alpha_errors, beta_errors, break_energy_errors,
+        (optionally) normalization_errors
+    """
+    # Means
+    alpha_mean = float(fit["alpha"])
+    beta_mean = float(fit["beta"])
+    # band_function already does `.value` internally if needed
+    e0_mean = float(getattr(fit["break_energy"], "value", fit["break_energy"]))
+    norm_mean = float(fit["normalization"])
+
+    # 1σ errors
+    alpha_err = float(fit_errors["alpha_errors"])
+    beta_err = float(fit_errors["beta_errors"])
+    e0_err = float(
+        getattr(fit_errors["break_energy_errors"], "value",
+                fit_errors["break_energy_errors"])
+    )
+    norm_err = float(fit_errors.get("normalization_errors", 0.0))
+
+    mean = np.array([alpha_mean, beta_mean, e0_mean, norm_mean], dtype=float)
+    cov = np.diag([alpha_err**2, beta_err**2, e0_err**2, norm_err**2])
+
+    # Draw parameter samples
+    samples = np.random.multivariate_normal(mean, cov, size=n_samples)
+
+    # Evaluate Band model for each sample
+    models = []
+    for a_s, b_s, e0_s, norm_s in samples:
+        m = band_function(
+            energies,
+            float(a_s),
+            float(b_s),
+            float(e0_s),
+            float(norm_s),
+        )
+        models.append(m)
+
+    models = np.stack(models, axis=0)  # (n_samples, n_E)
+
+    # Percentile envelope
+    y_med = np.percentile(models, 50, axis=0)
+    y_lo = np.percentile(models, 16, axis=0)
+    y_hi = np.percentile(models, 84, axis=0)
+
+    return y_med, y_lo, y_hi
+
+
+def compute_comp_band(
+    energies,
+    fit: dict,
+    fit_errors: dict,
+    n_samples: int = 300,
+):
+    """
+    1σ band for the Comptonized (COMP) model.
+
+    Parameters
+    ----------
+    energies : array or Quantity
+        spectrum_dict["energy_bin_center"][idx]
+    fit : dict
+        spectrum_dict["fit"] for COMP, with keys:
+        alpha, break_energy, normalization
+    fit_errors : dict
+        spectrum_dict["fit_errors"] for COMP, with keys:
+        alpha_errors, break_energy_errors,
+        (optionally) normalization_errors
+    """
+    alpha_mean = float(fit["alpha"])
+    e0_mean = float(getattr(fit["break_energy"], "value", fit["break_energy"]))
+    norm_mean = float(fit["normalization"])
+
+    alpha_err = float(fit_errors["alpha_errors"])
+    e0_err = float(
+        getattr(fit_errors["break_energy_errors"], "value",
+                fit_errors["break_energy_errors"])
+    )
+    norm_err = float(fit_errors.get("normalization_errors", 0.0))
+
+    mean = np.array([alpha_mean, e0_mean, norm_mean], dtype=float)
+    cov = np.diag([alpha_err**2, e0_err**2, norm_err**2])
+
+    samples = np.random.multivariate_normal(mean, cov, size=n_samples)
+
+    models = []
+    for a_s, e0_s, norm_s in samples:
+        m = comptonized_function(
+            energies,
+            float(a_s),
+            float(e0_s),
+            float(norm_s),
+        )
+        models.append(m)
+
+    models = np.stack(models, axis=0)
+
+    y_med = np.percentile(models, 50, axis=0)
+    y_lo = np.percentile(models, 16, axis=0)
+    y_hi = np.percentile(models, 84, axis=0)
+
+    return y_med, y_lo, y_hi
+
+def _fmt_pm(val, err, n_dec=2):
+    """Return 'v ± e' with n_dec decimals, both as floats."""
+    v = float(val)
+    e = float(err)
+    return rf"{v:.{n_dec}f} $\pm$ {e:.{n_dec}f}"
+
 
 def plot_spectrum(
     spectrum_dict: SpectrumDict,
@@ -394,19 +521,7 @@ def plot_spectrum(
             marker="o",
             ls="None",
         )
-        ax_pol_angle.plot(
-            np.arange(
-                spectrum_dict["energy_bin_center"][idx].value.min(),
-                spectrum_dict["energy_bin_center"][idx].value.max(),
-            ),
-            np.zeros(
-                np.size(
-                    np.arange(
-                        spectrum_dict["energy_bin_center"][idx].value.min(),
-                        spectrum_dict["energy_bin_center"][idx].value.max(),
-                    )
-                )
-            ),
+        ax_pol_angle.axhline(0,
             ls="--",
             color="darkmagenta",
             alpha=0.5,
@@ -417,7 +532,10 @@ def plot_spectrum(
         ax_pol_angle.set_yticks([-90, -45, 0, 45, 90])
 
     if spectrum_dict.get("fit") is not None and plot_fit:
+        energy = spectrum_dict["energy_bin_center"][idx]
+
         if spectrum_dict["model_use"] == "b":
+            """
             band_in_energy_range = band_function(
                 spectrum_dict["energy_bin_center"][idx],
                 spectrum_dict["fit"]["alpha"],
@@ -434,79 +552,170 @@ def plot_spectrum(
                 lw=3,
                 zorder=3,
             )
+            """
+            y_med, y_lo, y_hi = compute_band_band(
+                energy,
+                fit=spectrum_dict["fit"],
+                fit_errors=spectrum_dict["fit_errors"],
+                n_samples=400,  # trade-off between smoothness and speed
+            )
+
+
             # full_band = Band(nucen_all, best[0], best[1], best[2], best[
             # 	3])  # this is for the extrapolated portion below energy range keV, also normalize it so its continuous with other plotted band function >energy range
             # full_band = full_band * band_in_energy_range[-1] / full_band[-1]
             # axarr_spex.plot(nucen_all[nucen_all <= fermi_gbm_e_min], full_band[nucen_all <= fermi_gbm_e_min], 'k--', lw=3,
             # 				label='Extrapolated Band', zorder=3)
 
-            axarr_spex.annotate(
-                r"$\alpha$"
-                + "="
-                + str(spectrum_dict["fit"]["alpha"]).split(".")[0]
-                + "."
-                + str(spectrum_dict["fit"]["alpha"]).split(".")[1][0]
-                + "\n"
-                + r"$\beta$"
-                + "="
-                + str(spectrum_dict["fit"]["beta"]).split(".")[0]
-                + "."
-                + str(spectrum_dict["fit"]["beta"]).split(".")[1][0]
-                + "\n"
-                + r"E$_{\mathrm{o}}$"
-                + "="
-                + str(spectrum_dict["fit"]["break_energy"]).split(".")[0]
-                + "."
-                + str(spectrum_dict["fit"]["break_energy"]).split(".")[1][0]
-                + " "
-                + spectrum_dict["energy_bin_center"].unit.to_string("latex_inline"),
-                xy=(0, 0),
-                xycoords="axes fraction",
-                fontsize=18,
-                xytext=(10, 10),
-                textcoords="offset points",
-                ha="left",
-                va="bottom",
+            # axarr_spex.annotate(
+            #     r"$\alpha$"
+            #     + "="
+            #     + str(spectrum_dict["fit"]["alpha"]).split(".")[0]
+            #     + "."
+            #     + str(spectrum_dict["fit"]["alpha"]).split(".")[1][0]
+            #     + "\n"
+            #     + r"$\beta$"
+            #     + "="
+            #     + str(spectrum_dict["fit"]["beta"]).split(".")[0]
+            #     + "."
+            #     + str(spectrum_dict["fit"]["beta"]).split(".")[1][0]
+            #     + "\n"
+            #     + r"E$_{\mathrm{o}}$"
+            #     + "="
+            #     + str(spectrum_dict["fit"]["break_energy"]).split(".")[0]
+            #     + "."
+            #     + str(spectrum_dict["fit"]["break_energy"]).split(".")[1][0]
+            #     + " "
+            #     + spectrum_dict["energy_bin_center"].unit.to_string("latex_inline"),
+            #     xy=(0, 0),
+            #     xycoords="axes fraction",
+            #     fontsize=18,
+            #     xytext=(10, 10),
+            #     textcoords="offset points",
+            #     ha="left",
+            #     va="bottom",
+            # )
+
+            alpha = spectrum_dict["fit"]["alpha"]
+            beta = spectrum_dict["fit"]["beta"]
+            e0 = spectrum_dict["fit"]["break_energy"]
+            a_err = spectrum_dict["fit_errors"]["alpha_errors"]
+            b_err = spectrum_dict["fit_errors"]["beta_errors"]
+            e0_err = spectrum_dict["fit_errors"]["break_energy_errors"]
+
+            alpha_text = _fmt_pm(alpha, a_err, n_dec=2)
+            beta_text = _fmt_pm(beta, b_err, n_dec=2)
+            e0_val = float(getattr(e0, "value", e0))
+            e0_err_val = float(getattr(e0_err, "value", e0_err))
+            e0_text = _fmt_pm(e0_val, e0_err_val, n_dec=1)
+
+            text = (
+                    r"$\alpha$ = " + alpha_text
+                    + "\n"
+                    + r"$\beta$ = " + beta_text
+                    + "\n"
+                    + r"E$_{\mathrm{o}}$ = " + e0_text + r" "
+                    + spectrum_dict["energy_bin_center"].unit.to_string("latex_inline")
             )
+
 
         if spectrum_dict["model_use"] == "c":
-            axarr_spex.plot(
-                spectrum_dict["energy_bin_center"][idx],
-                comptonized_function(
-                    spectrum_dict["energy_bin_center"][idx],
-                    spectrum_dict["fit"]["alpha"],
-                    spectrum_dict["fit"]["break_energy"],
-                    spectrum_dict["fit"]["normalization"],
-                ),
-                color="k",
-                label="Fitted COMP",
-                ls="solid",
-                lw=3,
-                zorder=3,
+            y_med, y_lo, y_hi = compute_comp_band(
+                energy,
+                fit=spectrum_dict["fit"],
+                fit_errors=spectrum_dict["fit_errors"],
+                n_samples=400,  # trade-off between smoothness and speed
             )
 
-            axarr_spex.annotate(
-                r"$\alpha$"
-                + "="
-                + str(spectrum_dict["fit"]["alpha"]).split(".")[0]
-                + "."
-                + str(spectrum_dict["fit"]["alpha"]).split(".")[1][0]
-                + "\n"
-                + r"E$_{\mathrm{o}}$"
-                + "="
-                + str(spectrum_dict["fit"]["break_energy"]).split(".")[0]
-                + "."
-                + str(spectrum_dict["fit"]["break_energy"]).split(".")[1][0]
-                + " "
-                + spectrum_dict["energy_bin_center"].unit.to_string("latex_inline"),
-                xy=(0, 0),
-                xycoords="axes fraction",
-                fontsize=18,
-                xytext=(10, 10),
-                textcoords="offset points",
-                ha="left",
-                va="bottom",
+            # axarr_spex.plot(
+            #     spectrum_dict["energy_bin_center"][idx],
+            #     comptonized_function(
+            #         spectrum_dict["energy_bin_center"][idx],
+            #         spectrum_dict["fit"]["alpha"],
+            #         spectrum_dict["fit"]["break_energy"],
+            #         spectrum_dict["fit"]["normalization"],
+            #     ),
+            #     color="k",
+            #     label="Fitted COMP",
+            #     ls="solid",
+            #     lw=3,
+            #     zorder=3,
+            # )
+            #
+            # axarr_spex.annotate(
+            #     r"$\alpha$"
+            #     + "="
+            #     + str(spectrum_dict["fit"]["alpha"]).split(".")[0]
+            #     + "."
+            #     + str(spectrum_dict["fit"]["alpha"]).split(".")[1][0]
+            #     + "\n"
+            #     + r"E$_{\mathrm{o}}$"
+            #     + "="
+            #     + str(spectrum_dict["fit"]["break_energy"]).split(".")[0]
+            #     + "."
+            #     + str(spectrum_dict["fit"]["break_energy"]).split(".")[1][0]
+            #     + " "
+            #     + spectrum_dict["energy_bin_center"].unit.to_string("latex_inline"),
+            #     xy=(0, 0),
+            #     xycoords="axes fraction",
+            #     fontsize=18,
+            #     xytext=(10, 10),
+            #     textcoords="offset points",
+            #     ha="left",
+            #     va="bottom",
+            # )
+            alpha = spectrum_dict["fit"]["alpha"]
+            e0 = spectrum_dict["fit"]["break_energy"]
+            a_err = spectrum_dict["fit_errors"]["alpha_errors"]
+            e0_err = spectrum_dict["fit_errors"]["break_energy_errors"]
+
+            alpha_text = _fmt_pm(alpha, a_err, n_dec=2)
+            e0_val = float(getattr(e0, "value", e0))
+            e0_err_val = float(getattr(e0_err, "value", e0_err))
+            e0_text = _fmt_pm(e0_val, e0_err_val, n_dec=1)
+
+            text = (
+                    r"$\alpha$ = " + alpha_text
+                    + "\n"
+                    + r"E$_{\mathrm{o}}$ = " + e0_text + r" "
+                    + spectrum_dict["energy_bin_center"].unit.to_string("latex_inline")
             )
+
+        # Best-fit / median curve
+        axarr_spex.plot(
+            energy,
+            y_med,
+            color="k",
+            label="Fitted Band",
+            ls="solid",
+            lw=3,
+            zorder=3,
+        )
+
+        # 1σ shaded band
+        axarr_spex.fill_between(
+            energy,
+            y_lo,
+            y_hi,
+            color="k",
+            alpha=0.25,
+            linewidth=0,
+            label=r"1$\sigma$ band",
+            zorder=2,
+        )
+
+        axarr_spex.annotate(
+            text,
+            xy=(0, 0),
+            xycoords="axes fraction",
+            xytext=(10, 10),
+            textcoords="offset points",
+            fontsize=14,
+            ha="left",
+            va="bottom",
+        )
+
+
     elif plot_fit:
         print(
             "There is no fit keyword in the spectrum dictionary to plot the best spectral fit. Make sure that "
@@ -662,6 +871,9 @@ def plot_lightcurve(
             color="k",
             lw=2,
         )
+
+        lc_panel.errorbar(t_cen, main_lightcurve_dict['lightcurve'], yerr=main_lightcurve_dict['lightcurve_errors'], ls='none', color='k')
+
         # if 'ct' in spectrum_dict['lightcurve'].unit.to_string():
         lc_panel.set_ylabel(
             r"L$_\mathrm{iso}$ ("
